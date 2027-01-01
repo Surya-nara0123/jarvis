@@ -379,7 +379,11 @@ def covered(r, rules):
     return False
 
 
-MODE_SWITCH = re.compile(r"\bjarvis(\.py)?\s+mode\b|approval-mode\.json")
+# Changing the mode: `jarvis mode NAME` (plain `jarvis mode` only reports it), or writing / moving / deleting the
+# mode file. Merely reading it (cat, grep) is fine.
+MODE_SWITCH = re.compile(r"\bjarvis(\.py)?\s+mode\s+[\w-]"
+                         r"|(>>?|\btee\b|\bcp\b|\bmv\b|\brm\b|\bln\b|\bsed\s+-i|\bpython3?\b|\bperl\b|\btruncate\b)"
+                         r"[^;&|\n]*approval-mode\.json")
 
 
 def mode_reasons(mode, tool, inp):
