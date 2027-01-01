@@ -1,17 +1,20 @@
 # Jarvis
 
-**A voice-first home assistant for your Linux desktop, powered by Claude.**
+**A voice-first home assistant for your Linux desktop (and now macOS), powered by Claude.**
 
 Say "Hey Bob" (or any wake word you like) and talk. Jarvis hears you, thinks with Claude (using Claude Code's real tools: shell, files, web search, and your connected services), answers out loud in a natural voice, and shows the details on a fullscreen dashboard. A small animated orb in the corner of the screen shows what it's doing. Long tasks run as background jobs with their own cards. Risky actions wait for your OK, which you can give with a click or by voice.
 
 It runs on your laptop. Wake word detection, speech recognition and (by default) text to speech all happen locally. Only the conversation itself goes to Claude, plus the spoken text if you choose the ElevenLabs voice.
 
 > Built and tested on Arch Linux with GNOME on Wayland. Other distributions and desktops should work with small changes. See [Other distros](#other-distributions-and-desktops).
+>
+> **macOS:** the `mac` branch adds macOS 13+ support (Apple Silicon and Intel). It is not yet tested on a real Mac. See [macOS](#macos).
 
 ---
 
 ## Contents
 
+- [macOS](#macos)
 - [What it can do](#what-it-can-do)
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
@@ -34,6 +37,119 @@ It runs on your laptop. Wake word detection, speech recognition and (by default)
 - [Other distributions and desktops](#other-distributions-and-desktops)
 - [FAQ](#faq)
 - [License](#license)
+
+---
+
+## macOS
+
+> **Status: ported, not yet tested on a real Mac.** This branch (`mac`) runs the same code on macOS 13 or later (Apple Silicon and Intel) through a small platform layer, `jarvis_platform.py`. The macOS parts were written against Apple's documented APIs. On Linux, the pure-Python parts were checked with unit tests (`tests/`), and the Linux path still works as before. Anything that needs a real Mac is marked **untested** below.
+
+### Install on a Mac
+
+```bash
+# Homebrew from https://brew.sh first, then:
+brew install python@3.12 portaudio
+git clone -b mac https://github.com/Surya-nara0123/jarvis ~/.local/share/jarvis
+cd ~/.local/share/jarvis
+./install-macos.sh
+```
+
+If you haven't used Claude Code on the Mac yet, install it and sign in once: `curl -fsSL https://claude.ai/install.sh | bash && claude`.
+
+What `install-macos.sh` does:
+1. Checks for Homebrew and Python 3.12 or newer. It never runs `brew` or `sudo` itself; if something is missing, it prints the command for you to run. PortAudio from Homebrew is optional, because the `sounddevice` wheel bundles its own copy.
+2. Creates **one** virtual environment, `~/.local/share/jarvis/voice`, and installs `requirements-macos.txt` into it. On macOS this environment runs everything: the voice service, the orb, the dashboard and the `jarvis` command. macOS's own `/usr/bin/python3` is too old. `piper-tts` is installed only if pip has a build for your Mac. Without it, the fallback voice is macOS's own `say`.
+3. Downloads the same Kokoro and Piper voices as `install.sh`. Whisper models download themselves on first start.
+4. Writes `~/.config/jarvis/config.toml` if you don't have one, and installs `jarvis` to `~/.local/bin`. Add that folder to your `PATH` in `~/.zshrc` if it isn't there already.
+5. Fills the real paths into `macos/com.jarvis.voice.plist` and `macos/com.jarvis.orb.plist`, installs them to `~/Library/LaunchAgents`, and starts them with `launchctl bootstrap gui/$(id -u)`. They start at login (`RunAtLoad`), restart if they stop (`KeepAlive`), and log to `~/Library/Logs/Jarvis/`.
+
+**Paths are the same as on Linux**: code and models in `~/.local/share/jarvis`, settings in `~/.config/jarvis`, live state in `~/.local/state/jarvis`. The `XDG_*_HOME` variables still override them. The only macOS-specific locations are `~/Library/LaunchAgents/com.jarvis.*.plist` and `~/Library/Logs/Jarvis/`.
+
+### Permissions
+
+macOS asks before an app can use the microphone or control other apps. You can review every permission in **System Settings → Privacy & Security**.
+
+| Permission | Needed for | Granted to |
+|---|---|---|
+| **Microphone** | hearing you (required) | the Python that runs the voice service (shows as "Python" or "python3.12") |
+| **Automation** (Music, Spotify, System Events) | media controls | the same Python. macOS asks the first time the assistant controls each app. |
+| **Accessibility** | only the media-key fallback, used when neither Music nor Spotify is open | the same Python |
+| **Notifications** | desktop notifications | "Script Editor", because `osascript` notifications show under that name. Allow them in System Settings → Notifications → Script Editor. |
+
+**Microphone access and LaunchAgents (please read).** macOS gives microphone access to the *responsible* app. For the LaunchAgent, that is the Python program itself. For anything you run in Terminal, it is Terminal. So a `jarvis wake-test` from Terminal checks your microphone, but the permission it grants goes to Terminal, not to the service. To grant it to the service:
+1. After installing, watch for a prompt asking to let "Python" use the microphone, and allow it.
+2. If no prompt appears and `~/Library/Logs/Jarvis/voice.log` shows only silence, open **System Settings → Privacy & Security → Microphone** and switch on **Python**. If Python isn't listed, reset the permission and restart the service so macOS asks again:
+   ```bash
+   tccutil reset Microphone
+   launchctl kickstart -k gui/$(id -u)/com.jarvis.voice
+   ```
+3. Homebrew Python updates can change the binary, which makes macOS ask again. After `brew upgrade python@3.12`, re-run `./install-macos.sh` so the environment points at the new Python.
+
+### Running it
+
+```bash
+jarvis status                                          # is the voice service up?
+jarvis ui                                              # the dashboard
+tail -f ~/Library/Logs/Jarvis/voice.log               # what the voice service is doing
+launchctl kickstart -k gui/$(id -u)/com.jarvis.voice   # restart the voice service (com.jarvis.orb for the orb)
+launchctl print gui/$(id -u)/com.jarvis.voice          # launchd's view of it
+```
+
+To update: `cd ~/.local/share/jarvis && git pull && ./install-macos.sh` (it reloads both agents).
+
+To uninstall:
+
+```bash
+launchctl bootout gui/$(id -u)/com.jarvis.voice; launchctl bootout gui/$(id -u)/com.jarvis.orb
+rm ~/Library/LaunchAgents/com.jarvis.{voice,orb}.plist ~/.local/bin/jarvis
+rm -rf ~/.local/share/jarvis ~/.local/state/jarvis ~/Library/Logs/Jarvis   # code, models, state, logs
+rm -rf ~/.config/jarvis                                                    # your settings (optional)
+```
+
+### What's different on macOS
+
+| | Linux | macOS |
+|---|---|---|
+| Microphone | `parec` (PipeWire/PulseAudio), 16 kHz | `sounddevice` (PortAudio/CoreAudio), 16 kHz mono int16 stream. If the device refuses 16 kHz, it records at the device's rate and resamples with a streaming low-pass filter. |
+| Speaker and chimes | `paplay`, one process per sentence | `sounddevice` output streams, one per sentence, in the same two-stage pipeline. `stop()` aborts the stream, so speech still stops mid-word. |
+| Music | `playerctl` (any MPRIS player) | AppleScript for **Music** and **Spotify**: play, pause, play-pause, next, previous, status. It controls whichever one is playing. If neither is open, it presses the system media key, which needs Accessibility. |
+| Volume | `wpctl` | `osascript`: `set volume output volume N`, read with `output volume of (get volume settings)` |
+| Open things | `gio open`, `gtk-launch` | `open` for URLs and files, `open -a Name` for apps, `open -b com.bundle.id` for bundle ids |
+| Notifications | `notify-send` | `osascript` `display notification` (the text is passed as arguments, never pasted into the script) |
+| Lock | `loginctl lock-session` | `SACLockScreenImmediate` from the private login framework (what Ctrl+Cmd+Q does). It falls back to `CGSession -suspend` on old macOS, then to `pmset displaysleepnow`. |
+| Screen off / on | per-desktop DPMS | `pmset displaysleepnow` / `caffeinate -u` |
+| Sleep | `systemctl suspend` | `pmset sleepnow` |
+| Battery | `/sys/class/power_supply` | `pmset -g batt` |
+| Power profile on the dashboard | `powerprofilesctl` | none (hidden) |
+| Is the screen locked? | logind `LockedHint` | Quartz `CGSessionCopyCurrentDictionary()["CGSSessionScreenIsLocked"]`, with `ioreg` as a fallback. If both fail, it assumes unlocked and keeps listening. |
+| Dashboard window | GTK 4 + WebKitGTK 6 | pywebview (Cocoa + WKWebView). Same page, same local server, fullscreen. Esc and the close button work the same way. Focus is tracked from Cocoa's key-window notifications. |
+| Orb window | GTK 3 override-redirect window through XWayland, with an input shape | A borderless, non-activating `NSPanel` with a `WKWebView` (PyObjC): transparent, status-bar level, on every Space, never key, ignores the mouse. |
+| Services | systemd user units with a watchdog | launchd LaunchAgents with `KeepAlive`. `sd_notify` does nothing there. |
+| Fallback voice (no voice service) | Piper → `paplay`, then `spd-say` / `espeak-ng` | Piper → WAV → `afplay`, then macOS `say` |
+| `sudo` from the assistant | blocked by `NoNewPrivileges=yes` | It has no terminal for a password, so it fails. Approvals still ask before any attempt. |
+
+Approvals know the common macOS commands. `brew install/uninstall/upgrade`, `launchctl` (anything but list/print), `defaults write/delete`, `diskutil` (anything but list/info), `pmset`/`xattr`/`softwareupdate`/`networksetup`/`scutil` when they change something, `trash`, `mas` and `osascript` all need your OK in Auto mode. Read-only ones like `brew list`, `defaults read`, `pmset -g`, `sw_vers`, `mdfind` and `open` run at once. macOS temp folders (`/private/tmp`, `$TMPDIR`) count as scratch space, like `/tmp`.
+
+### Known limitations and trade-offs
+
+- **Orb prompt clicks.** macOS windows can't have partial input shapes. While an approval prompt shows, the orb checks the pointer every 30 ms and takes the mouse only while the pointer is over the prompt's rectangle. Everywhere else, clicks still go through. With no prompt, the window ignores the mouse completely and the check is off. A click right at the prompt's edge might land on the window underneath. Because the panel never becomes the key window, hover highlights on the buttons may not show.
+- **Notifications** come from "Script Editor", not "Jarvis", and need that app's notification permission.
+- **Lock** uses a private Apple function. If a macOS update removes it, the fallback sleeps the display, which locks only if **Require password after screen saver begins or display is turned off** is set to **Immediately** (System Settings → Lock Screen). That is the default on recent macOS.
+- **Media control** covers Music and Spotify directly. Other players (browsers, VLC, Podcasts) only work through the media-key fallback.
+- **The dashboard** opens in its own fullscreen Space, and while it's open the Dock shows a Python icon. A second `jarvis ui` brings the open dashboard forward instead of opening another.
+- **`jarvis shush` from another terminal** reaches the voice service through its inbox, as on Linux. Speech on macOS plays inside the voice service, so no speech process exists for another program to kill.
+
+### Untested on real hardware yet
+
+Verified on Linux: the platform layer's parsers and command builders (`pmset`, `ioreg`, `osascript`, `open`), player selection, lock fallbacks, the audio plumbing with a simulated `sounddevice` (playback, instant stop, microphone framing, 48 kHz → 16 kHz resampling), the orb's shared logic and window geometry, the approval rules, the plists (`plistlib`), and the shell scripts (`bash -n`). On Linux itself, the CLI output is unchanged, `parec`/`paplay` work, and the GTK orb's self-check passes.
+
+**Untested**, and expected to need small fixes on a first real run:
+- `install-macos.sh` end to end: the Homebrew paths, pip builds of `faster-whisper`/`ctranslate2`, `onnxruntime` and `piper-tts`, especially on **Intel** Macs, and `launchctl bootstrap`.
+- Microphone permission prompts for the LaunchAgent's Python, and real audio through `sounddevice` (latency, device rates, Bluetooth headsets switching rate).
+- The orb panel: transparency (`drawsBackground`), placement above the Dock, staying above fullscreen apps, and first-click delivery to the prompt buttons in a non-key panel.
+- The pywebview dashboard: fullscreen behaviour, key-window focus tracking, and bringing it forward on a second launch.
+- `SACLockScreenImmediate` locking, the media-key fallback, and Automation prompts for Music and Spotify.
+- `Quartz.CGSessionCopyCurrentDictionary` under launchd, which decides whether it listens.
 
 ---
 
@@ -90,13 +206,17 @@ It runs on your laptop. Wake word detection, speech recognition and (by default)
 
 | File | What it is |
 |---|---|
+| `jarvis_platform.py` | Everything that differs between Linux and macOS (microphone, speaker, media, volume, lock, screen, battery, notifications, service watchdog), behind one small interface. |
 | `jarvis.py` | Shared config, state files and helpers. The `jarvis` command line. The dashboard window and its small local web server (token-protected, localhost only). |
 | `jarvis_voice.py` | The voice service: microphone, wake word, speech recognition, the Claude agent and its tools, background jobs, and the pipelined speaker. Runs as `jarvis-voice.service`. |
 | `jarvis_approvals.py` | Decides which tool calls need your OK in each permission mode, queues prompts, and stores "always allow" rules. |
-| `jarvis_orb.py`, `orb.html` | The corner orb: a transparent, click-through, always-on-top window with the liquid wake animation and a speech bubble. Runs as `jarvis-orb.service`. |
+| `jarvis_orb.py`, `orb.html` | The corner orb: a transparent, click-through, always-on-top window with the liquid wake animation and a speech bubble. Runs as `jarvis-orb.service`. Its logic (`OrbBrain`) is shared with the macOS window. |
+| `jarvis_orb_mac.py` | The orb's macOS window (PyObjC `NSPanel` + `WKWebView`). |
 | `ui.html` | The dashboard's single-page front end. |
 | `install.sh` | The installer. |
 | `systemd/` | User services for the voice and the orb. |
+| `install-macos.sh`, `macos/`, `requirements-macos.txt` | The macOS installer, LaunchAgent templates and Python packages. |
+| `tests/` | Unit tests (`python3 -m unittest discover -s tests`). They simulate the macOS parts, so they run on Linux too. |
 | `config.example.toml` | A fully commented config, copied to `~/.config/jarvis/config.toml` on install. |
 
 Design notes:
@@ -116,6 +236,13 @@ Design notes:
 - **A Claude account**, signed in with Claude Code (`claude`). The agent uses your Claude login through the Claude Agent SDK. No API key is needed.
 - **Around 2 GB of disk** for models and the environment, and **3 to 4 GB of RAM** while running, mostly the Whisper models. A recent 4-core CPU or better is recommended.
 - Optional: an **ElevenLabs API key** for a cloud voice.
+
+**On macOS** (see [macOS](#macos)):
+- **macOS 13 (Ventura) or later**, on Apple Silicon or Intel.
+- **Homebrew** and **Python 3.12 or newer** (`brew install python@3.12`). PortAudio (`brew install portaudio`) is optional, because `sounddevice` bundles it.
+- **Python packages** from `requirements-macos.txt`: the same voice stack plus `sounddevice`, `pywebview` and PyObjC (`pyobjc-core`, `pyobjc-framework-Cocoa`, `-Quartz`, `-WebKit`). `install-macos.sh` installs them.
+- **Permissions:** Microphone (required), Automation for Music and Spotify, Accessibility for the media-key fallback, and notifications for Script Editor.
+- The same Claude login, disk space and memory as on Linux.
 
 ---
 
@@ -342,10 +469,10 @@ jarvis done              close the day: summary, then lock and sleep
 jarvis status            what the assistant is doing
 jarvis mode [name]       approval mode: manual, accept_edits, auto or bypass
 jarvis screen off|on     check that screen control works on your desktop
-jarvis orb               the desktop orb (run by systemd)
+jarvis orb               the desktop orb (run by systemd, or launchd on macOS)
 ```
 
-Services:
+Services (macOS: see [Running it](#running-it)):
 
 ```bash
 systemctl --user status jarvis-voice jarvis-orb
@@ -448,6 +575,8 @@ See [Connectors](#connectors-gmail-calendar-and-more).
 | `~/.local/share/jarvis/tasks.json` | Your to-dos. |
 | `~/.config/systemd/user/jarvis-*.service` | The services. |
 | `~/.local/bin/jarvis` | The command. |
+| `~/Library/LaunchAgents/com.jarvis.{voice,orb}.plist` | macOS: the services. |
+| `~/Library/Logs/Jarvis/` | macOS: the services' logs. |
 
 Everything in `~/.local/state/jarvis` can be deleted safely while the services are stopped.
 
@@ -501,8 +630,15 @@ For less memory, set `stt_model = "base.en"`, `wake_model = "tiny.en"`, or use `
 | "Not logged in" or agent errors | Run `claude` once and sign in. |
 | An approval prompt timed out | Raise `[approvals] timeout_seconds`, or switch modes. |
 | A connector is missing | Connect it at claude.ai → Settings → Connectors, then `jarvis connectors`. |
+| **macOS:** it never hears you | Check System Settings → Privacy & Security → Microphone for **Python**. See [Permissions](#permissions). The log is `~/Library/Logs/Jarvis/voice.log`. |
+| **macOS:** no sound | Check the output device in System Settings → Sound. Look in `voice.log` for "audio output failed". If PortAudio can't load, run `brew install portaudio`. |
+| **macOS:** the voice service keeps restarting | `launchctl print gui/$(id -u)/com.jarvis.voice` shows the last exit reason, and `voice.log` has the traceback. Re-run `./install-macos.sh` after a Python upgrade. |
+| **macOS:** music controls do nothing | Allow Automation for Python (System Settings → Privacy & Security → Automation). With neither Music nor Spotify open, the media key also needs Accessibility. |
+| **macOS:** no notifications | Allow notifications for **Script Editor** in System Settings → Notifications. |
+| **macOS:** lock doesn't lock | Set **Require password** to **Immediately** in System Settings → Lock Screen, so the display-sleep fallback locks. |
+| **macOS:** the orb doesn't appear | `tail ~/Library/Logs/Jarvis/orb.log`. It hides while the dashboard is in front, as on Linux. |
 
-Logs: `journalctl --user -u jarvis-voice -u jarvis-orb -f`
+Logs: `journalctl --user -u jarvis-voice -u jarvis-orb -f` (macOS: `tail -f ~/Library/Logs/Jarvis/*.log`)
 
 ---
 
@@ -513,6 +649,8 @@ Logs: `journalctl --user -u jarvis-voice -u jarvis-orb -f`
   - `jarvis_orb.py` and `orb.html`: `systemctl --user restart jarvis-orb`
   - `jarvis.py` and `ui.html`: close and reopen the dashboard
 - Syntax checks: `python -m py_compile *.py`, and `node --check` on the extracted `<script>` of `ui.html` and `orb.html`.
+- Tests: `~/.local/share/jarvis/voice/bin/python -m unittest discover -s tests`. The system Python runs them too, but skips the ones that need numpy. They use a throwaway config and state folder, so they never touch your real `~/.config/jarvis` or `~/.local/state/jarvis`.
+- OS-specific code belongs in `jarvis_platform.py`, as a method on both `Linux` and `MacOS`. Keep the macOS imports (numpy, sounddevice, PyObjC) inside functions, so the module imports anywhere.
 - Test the dashboard in a browser with `jarvis ui --serve`.
 - Render the orb offscreen to check an animation frame by frame: a `Gtk.OffscreenWindow` plus `WebKit2.WebView.get_snapshot`. This works for canvas drawing but not for CSS-animated layers.
 - WebKit quirks worth knowing:
