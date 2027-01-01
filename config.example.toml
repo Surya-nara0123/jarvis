@@ -1,5 +1,6 @@
 # ~/.config/jarvis/config.toml
 # After a change: systemctl --user restart jarvis-voice jarvis-orb
+# (macOS: launchctl kickstart -k gui/$(id -u)/com.jarvis.voice, and com.jarvis.orb)
 
 [power]
 night_mode = "suspend"    # what "end day" does after locking: "suspend" (sleep) or "screen" (screen off only)

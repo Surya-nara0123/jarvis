@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Jarvis desktop orb. A template: install-macos.sh fills in @DATA@ and @HOME@ (launchd expands neither ~ nor $HOME)
+     and installs it to ~/Library/LaunchAgents/com.jarvis.orb.plist. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.jarvis.orb</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@DATA@/voice/bin/python</string>
+		<string>@DATA@/jarvis_orb.py</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>@HOME@</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<!-- Wait this long between restarts if it keeps failing (10 s is also launchd's default). -->
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<!-- Only in a logged-in GUI session: it needs the window server. -->
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<!-- Apps it opens keep running when the service restarts. -->
+	<key>AbandonProcessGroup</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>PYTHONUNBUFFERED</key>
+		<string>1</string>
+		<key>HF_HUB_DISABLE_TELEMETRY</key>
+		<string>1</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>@HOME@/Library/Logs/Jarvis/orb.log</string>
+	<key>StandardErrorPath</key>
+	<string>@HOME@/Library/Logs/Jarvis/orb.log</string>
+</dict>
+</plist>

@@ -1,0 +1,20 @@
+# Python packages for Jarvis on macOS (installed into ~/.local/share/jarvis/voice by install-macos.sh).
+# On macOS one environment runs everything: the voice service, the orb, the dashboard and the `jarvis` command.
+claude-agent-sdk>=0.2
+faster-whisper>=1.2
+kokoro-onnx>=0.7
+onnxruntime>=1.20
+openwakeword>=0.6
+numpy>=2.0
+scipy>=1.13
+# audio in and out (PortAudio; the wheels bundle it, Homebrew's portaudio is the fallback)
+sounddevice>=0.5
+# the dashboard window (Cocoa + WKWebView)
+pywebview>=5.0
+# the orb window, lock-state detection and media keys
+pyobjc-core>=10.3
+pyobjc-framework-Cocoa>=10.3
+pyobjc-framework-Quartz>=10.3
+pyobjc-framework-WebKit>=10.3
+# piper-tts (the light fallback voice) is installed separately by install-macos.sh, and skipped if pip has no
+# build for this Mac: Kokoro is the default voice and macOS's own `say` is the last resort.
