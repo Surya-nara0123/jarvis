@@ -73,9 +73,53 @@ header { display: flex; justify-content: space-between; align-items: flex-end; g
 .pills a { color: var(--soft); text-decoration: none; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); font-size: .85em; }
 .pills a:hover { border-color: rgba(98,227,255,.5); background: var(--accent-dim); }
 
-.board { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
-         grid-auto-flow: row dense; align-content: start; align-items: start; gap: clamp(14px, 1.3vw, 24px); padding: 2px 4px 8px 2px;
+.board { flex: 1; min-height: 0; min-width: 0; display: flex; position: relative; }
+/* Calm screen: the live cards in a flat grid at the bottom. */
+.board.flat { overflow-y: auto; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+         grid-auto-flow: row dense; align-content: end; align-items: start; gap: clamp(14px, 1.3vw, 24px); padding: 2px 4px 8px 2px;
          scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+
+/* ---------------------------------------------------------------- split panes (Ghostty/tmux style)
+   A binary tree of splits fills the board exactly: .split.row puts two children side by side (vertical divider),
+   .split.col stacks them. Each .pane holds one card, which scrolls inside the pane if long. */
+.panes { flex: 1; min-width: 0; min-height: 0; display: flex; position: relative; }
+.split { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.split.row { flex-direction: row; } .split.col { flex-direction: column; }
+.split > .split, .split > .pane { min-width: 0; min-height: 0; }
+.divider { flex: 0 0 clamp(10px, .8vw, 16px); position: relative; cursor: col-resize; touch-action: none; }
+.split.col > .divider { cursor: row-resize; }
+.divider::after { content: ""; position: absolute; left: calc(50% - 1px); width: 2px; top: 18%; bottom: 18%; border-radius: 2px; background: transparent; transition: background .15s; }
+.split.col > .divider::after { top: calc(50% - 1px); height: 2px; left: 18%; right: 18%; width: auto; bottom: auto; }
+.divider:hover::after, .divider.drag::after { background: rgba(98,227,255,.45); }
+.pane { flex: 1; position: relative; display: flex; flex-direction: column; border-radius: var(--radius); }
+.pane-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; border-radius: var(--radius);
+             scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.pane-body > .card { flex: 1 0 auto; }
+.pane .card-head { flex-wrap: wrap; } .pane .card-title { flex: 1 1 9em; }   /* narrow panes: tools wrap under the title */
+.pane::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); pointer-events: none; transition: box-shadow .2s; }
+.panes.multi .pane.focused::after { box-shadow: 0 0 0 1px rgba(98,227,255,.42), 0 0 28px rgba(98,227,255,.05); }
+.pane.empty .pane-body { border: 1px dashed var(--line-hi); background: rgba(255,255,255,.012); }
+.panes.zoomed .pane:not(.focused), .panes.zoomed .divider { visibility: hidden; }
+.panes.zoomed .pane.focused { position: absolute; inset: 0; z-index: 2; }
+.pbar { position: absolute; right: 12px; bottom: 12px; z-index: 3; display: flex; align-items: center; gap: 2px; padding: 3px;
+        border-radius: 12px; background: rgba(14,18,24,.94); border: 1px solid var(--line); opacity: 0; transition: opacity .15s; }
+.pane:hover > .pbar, .pbar:focus-within { opacity: 1; }
+.pbar select { background: transparent; border: 0; color: var(--soft); font: inherit; font-size: .8em; max-width: 15em; padding: 3px 4px; border-radius: 8px; cursor: pointer; outline: none; }
+.pbar select:hover { background: var(--surface-hi); }
+.pbar select option { background: #151a20; color: var(--text); }
+.pbar .tbtn { font-size: .8em; white-space: nowrap; }
+.ztag { position: absolute; left: 50%; top: 0; transform: translate(-50%, -50%); z-index: 3; display: none; font-size: .72em; color: var(--muted);
+        letter-spacing: .04em; white-space: nowrap; border: 1px solid rgba(98,227,255,.3); border-radius: 999px; padding: 1px 10px; background: var(--bg); pointer-events: none; }
+.panes.zoomed .pane.focused .ztag { display: block; }
+.pick { margin: auto; padding: clamp(16px, 1.6vw, 28px); width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 12px; }
+.pick h3 { margin: 0; font-weight: 300; font-size: 1.35em; color: var(--soft); }
+.pick .opts { display: flex; flex-direction: column; gap: 5px; }
+.pick .opts button { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; text-align: left; cursor: pointer;
+                     background: rgba(0,0,0,.2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; color: var(--soft); }
+.pick .opts button:hover { border-color: rgba(98,227,255,.45); background: var(--accent-dim); }
+.pick .opts button span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick .opts small { color: var(--faint); font-size: .8em; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+.pick .keys { margin-top: 4px; }
 
 /* ---------------------------------------------------------------- cards */
 .card { grid-column: span 4; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
@@ -106,13 +150,9 @@ header { display: flex; justify-content: space-between; align-items: flex-end; g
 .activity .el { color: var(--faint); font-variant-numeric: tabular-nums; margin-left: auto; }
 .card-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
-/* focus and ambient layouts */
-.app[data-layout="focus"] .card:not(.focused) { grid-column: span 4; }
-.app[data-layout="focus"] .card.focused { grid-column: span 8; grid-row: span 3; order: -1; }
-.app[data-layout="focus"] .card.focused .card-body { font-size: 1.08em; }
+/* calm (ambient) layout: clock big, only live cards */
 .app[data-layout="ambient"] .card:not(.live) { display: none; }
 .app[data-layout="ambient"] .clock { font-size: clamp(90px, 12vw, 230px); }
-.app[data-layout="ambient"] .board { align-content: end; }
 
 /* components */
 .c-heading { font-size: 1.08em; font-weight: 600; margin: 4px 0 -4px; color: var(--soft); }
@@ -291,8 +331,6 @@ kbd { font: inherit; font-size: .92em; border: 1px solid var(--line); border-rad
 @media (max-width: 1500px) {
   .card.size-s { grid-column: span 4; } .card.size-m { grid-column: span 6; } .card.size-l { grid-column: span 12; }
   .welcome { grid-column: span 12; }
-  .app[data-layout="focus"] .card.focused { grid-column: span 12; grid-row: auto; }
-  .app[data-layout="focus"] .card:not(.focused) { grid-column: span 6; }
 }
 @media (max-width: 1000px) {
   body { overflow: auto; }
@@ -316,7 +354,7 @@ kbd { font: inherit; font-size: .92em; border: 1px solid var(--line); border-rad
       </div>
       <div class="hright">
         <div class="seg" id="layoutSeg">
-          <button data-mode="grid">Grid</button><button data-mode="focus">Focus</button><button data-mode="ambient">Calm</button>
+          <button data-mode="grid">Panes</button><button data-mode="ambient">Calm</button>
         </div>
         <div class="meta" id="meta"></div>
       </div>
@@ -349,6 +387,7 @@ kbd { font: inherit; font-size: .92em; border: 1px solid var(--line); border-rad
       <button data-m="manual">Manual</button><button data-m="accept_edits">Accept edits</button><button data-m="auto">Auto</button><button data-m="bypass">Permissionless</button>
     </div></div>
     <div class="keys"><span><kbd>/</kbd> talk</span><span><kbd>N</kbd> to-do</span><span><kbd>M</kbd> voice</span><span><kbd>F</kbd> calm</span><span><kbd>Esc</kbd> close</span></div>
+    <div class="keys" id="paneKeys"><span><kbd>Ctrl D</kbd> split right</span><span><kbd>Ctrl ⇧ D</kbd> split down</span><span><kbd>Alt ←↑↓→</kbd> or <kbd>Ctrl [ ]</kbd> move</span><span><kbd>Ctrl W</kbd> close pane</span><span><kbd>Ctrl ⇧ ↵</kbd> zoom</span><span><kbd>Alt ⇧ ←↑↓→</kbd> resize</span><span><kbd>Ctrl =</kbd> equalize</span></div>
   </aside>
 </div>
 
@@ -496,7 +535,7 @@ function buildCard(c, focused) {
   const chip = job ? el("span", { class: "chip " + st }, st === "running" ? el("span", { class: "spin" }) : null, STATUS[st] || st) : null;
   const tools = el("div", { class: "tools" },
     el("button", { class: "tbtn pin", title: c.pinned ? "Unpin" : "Keep on screen", onclick: () => cardAction(c.id, "pin") }, c.pinned ? "Pinned" : "Pin"),
-    el("button", { class: "tbtn", title: focused ? "Back to grid" : "Make this big", onclick: () => cardAction(c.id, focused ? "unfocus" : "focus") }, focused ? "Shrink" : "Focus"),
+    el("button", { class: "tbtn", title: "Zoom this pane to fill the board, or back (Ctrl+Shift+Enter)", onclick: () => zoomCard(c.id) }, "Zoom"),
     st === "running" ? el("button", { class: "tbtn", title: "Stop this job", onclick: () => cardAction(c.id, "cancel") }, "Stop")
                      : el("button", { class: "tbtn", title: "Dismiss", onclick: () => cardAction(c.id, "dismiss") }, "×"));
   let activity = null;
@@ -525,6 +564,7 @@ function todoCard(s) {
 function remindersCard(s) {
   return el("article", { class: "card size-s sys live accent-amber", "data-id": "sys-rem" },
     el("div", { class: "card-head" }, el("div", { class: "card-title" }, "Reminders")),
+    s.timers.length ? null : el("div", { class: "more" }, "No reminders. Ask for one: “remind me in 20 minutes…”"),
     s.timers.map((t) => el("div", { class: "rem" }, el("span", { class: "t", "data-until": t.due }), el("span", {}, t.text),
       el("button", { class: "tbtn x", title: "Cancel", onclick: async () => { await api("cancel_timer", { due: t.due }); lastJson = ""; refresh(); } }, "×"))));
 }
@@ -549,10 +589,10 @@ function welcomeCard(s) {
 function renderBoard(s) {
   const b = s.board, layout = b.layout || "grid", focus = layout === "focus" ? b.focus : null;
   $("app").dataset.layout = layout;
-  document.querySelectorAll("#layoutSeg button").forEach((x) => x.classList.toggle("on", x.dataset.mode === layout));
+  document.querySelectorAll("#layoutSeg button").forEach((x) => x.classList.toggle("on", x.dataset.mode === (layout === "focus" ? "grid" : layout)));
   const running = (c) => (c.job && c.job.status === "running") ? 1 : 0;
   const cards = b.cards.slice().sort((x, y) => (y.pinned ? 1 : 0) - (x.pinned ? 1 : 0) || running(y) - running(x) || (y.created || 0) - (x.created || 0));
-  const next = [], seen = new Set();
+  const seen = new Set();
   for (const c of cards) {
     const sig = JSON.stringify(c) + (focus === c.id);
     let entry = cardEls.get(c.id);
@@ -561,18 +601,430 @@ function renderBoard(s) {
       if (entry) e.style.animation = "none";          // an update should not replay the entrance
       entry = { sig, el: e }; cardEls.set(c.id, entry);
     }
-    seen.add(c.id); next.push(entry.el);
+    seen.add(c.id);
   }
   for (const id of [...cardEls.keys()]) if (!seen.has(id)) cardEls.delete(id);
-  if (!cards.length) next.push(welcomeCard(s));
-  if (s.timers.length) next.push(remindersCard(s));
-  if (s.connectors.length) next.push(connectorsCard(s));
-  const add = document.activeElement && document.activeElement.id === "addInput" ? document.activeElement.closest(".card") : null;
-  next.push(add || todoCard(s));                       // never rebuild the to-do card while you type in it
+  const cat = catalog(s, cards);
+  lastCat = cat;
+  if (!P) P = loadPanes(s, cat);
+  let changed = reconcile(cat);
+  if (syncLayout(s, cat)) changed = true;
+  if (applyPaneOps(s)) changed = true;
   const board = $("board");
-  next.forEach((e, i) => { if (board.children[i] !== e) board.insertBefore(e, board.children[i] || null); });
-  while (board.children.length > next.length) board.lastChild.remove();
+  if (layout === "ambient") {
+    const live = cards.filter((c) => c.pinned || running(c) || focus === c.id).map((c) => cardEls.get(c.id).el);
+    if (s.timers.length) live.push(sysEl("sys-rem", s));
+    board.classList.add("flat");
+    live.forEach((e, i) => { if (board.children[i] !== e) board.insertBefore(e, board.children[i] || null); });
+    while (board.children.length > live.length) board.lastChild.remove();
+  } else {
+    board.classList.remove("flat");
+    renderPanes();
+  }
+  if (changed) savePanes();
   tick();
+}
+
+/* ---------------------------------------------------------------- split panes (Ghostty/tmux style) */
+// The board is a binary split tree. A leaf {id, card} shows one card (or a picker when card is null); a split
+// {id, dir, ratio, a, b} puts a and b side by side ("row", vertical divider) or stacked ("col"). The tree lives
+// here and is saved to the backend (panes.json) after each change. The 1.5 s poll only re-places card elements:
+// the pane DOM is rebuilt only when the tree's shape changes, so scroll positions and divider drags survive.
+const SYS = { "sys-todo": "To-do", "sys-rem": "Reminders", "sys-conn": "Connected services", "sys-welcome": "Welcome" };
+const MAX_AUTO = 9, MAX_PANES = 16;
+let P = null;                  // { tree, focused: leaf id, zoom: bool, seen: newest card time already placed }
+let lastCat = [], shapeSig = "", lastLayoutKey = null, saveTimer = 0;
+const paneEls = new Map();     // leaf id -> { el, body, sel, selSig, pick, pickSig }
+const splitEls = new Map();    // split id -> element
+const sysEls = new Map();      // system card id -> { sig, el }
+const paneRoot = el("div", { class: "panes" });
+const uid = () => Math.random().toString(36).slice(2, 9);
+const mkLeaf = (card = null) => ({ id: "p" + uid(), card });
+const clampR = (r) => Math.min(.85, Math.max(.15, r));
+function leaves(n, out = []) { if (n.dir) { leaves(n.a, out); leaves(n.b, out); } else out.push(n); return out; }
+function findNode(n, id, parent = null) { if (n.id === id) return { node: n, parent }; if (!n.dir) return null; return findNode(n.a, id, n) || findNode(n.b, id, n); }
+function pathTo(n, id, path = []) { if (n.id === id) return path.concat(n); if (!n.dir) return null; return pathTo(n.a, id, path.concat(n)) || pathTo(n.b, id, path.concat(n)); }
+function replaceNode(parent, old, nu) { if (!parent) P.tree = nu; else if (parent.a === old) parent.a = nu; else parent.b = nu; }
+function leafOf(cardId) { return P ? leaves(P.tree).find((l) => l.card === cardId) || null : null; }
+function focusedLeaf() { const ls = leaves(P.tree); return ls.find((l) => l.id === P.focused) || ls[0]; }
+function shape(n) { return n.dir ? `${n.id}:${n.dir}(${shape(n.a)},${shape(n.b)})` : n.id; }
+
+// Every card a pane can show: the assistant's cards (pinned, running, newest first), then the system cards.
+function catalog(s, cards) {
+  const out = cards.map((c) => ({ id: c.id, title: c.title || "Untitled", board: true, created: c.created || 0, pinned: !!c.pinned,
+                                  running: !!(c.job && c.job.status === "running") }));
+  for (const id of ["sys-todo", "sys-rem", "sys-conn", "sys-welcome"]) out.push({ id, title: SYS[id], board: false, created: 0 });
+  return out;
+}
+function nextUnshown() {
+  const s = S, c = lastCat.find((x) => !leafOf(x.id) && x.id !== "sys-welcome" && (x.id !== "sys-rem" || (s && s.timers.length)) && (x.id !== "sys-conn" || (s && s.connectors.length)));
+  return c ? c.id : null;
+}
+function sysEl(id, s) {
+  const sig = JSON.stringify(id === "sys-todo" ? [s.open, s.done_today] : id === "sys-rem" ? s.timers : id === "sys-conn" ? s.connectors : [s.voice.service, s.wake]);
+  const e = sysEls.get(id);
+  const typing = id === "sys-todo" && document.activeElement && document.activeElement.id === "addInput";
+  if (e && (e.sig === sig || typing)) return e.el;      // never rebuild the to-do card while you type in it
+  const node = { "sys-todo": todoCard, "sys-rem": remindersCard, "sys-conn": connectorsCard, "sys-welcome": welcomeCard }[id](s);
+  if (e) node.style.animation = "none";
+  sysEls.set(id, { sig, el: node });
+  return node;
+}
+function contentEl(id) {
+  if (!id) return null;
+  if (id in SYS) return S ? sysEl(id, S) : null;
+  const e = cardEls.get(id);
+  return e ? e.el : null;
+}
+
+// Leaf rectangles from the ratios alone (no DOM needed): for "split the largest pane".
+function rects(n, r, out = new Map()) {
+  if (!n.dir) { out.set(n.id, r); return out; }
+  if (n.dir === "row") { const w = r.w * n.ratio; rects(n.a, { x: r.x, y: r.y, w, h: r.h }, out); rects(n.b, { x: r.x + w, y: r.y, w: r.w - w, h: r.h }, out); }
+  else { const h = r.h * n.ratio; rects(n.a, { x: r.x, y: r.y, w: r.w, h }, out); rects(n.b, { x: r.x, y: r.y + h, w: r.w, h: r.h - h }, out); }
+  return out;
+}
+function boardBox() { const b = $("board"); return { x: 0, y: 0, w: b.clientWidth || 1200, h: b.clientHeight || 700 }; }
+
+function splitLeaf(id, dir, card) {
+  const f = findNode(P.tree, id);
+  if (!f || f.node.dir || leaves(P.tree).length >= MAX_PANES) return null;
+  const nu = mkLeaf(card);
+  replaceNode(f.parent, f.node, { id: "s" + uid(), dir, ratio: .5, a: f.node, b: nu });
+  return nu;
+}
+function closeLeaf(id) {
+  const f = findNode(P.tree, id);
+  if (!f || !f.parent) return false;                  // never close the last pane
+  const sib = f.parent.a === f.node ? f.parent.b : f.parent.a;
+  const g = findNode(P.tree, f.parent.id);
+  replaceNode(g.parent, f.parent, sib);
+  if (P.focused === id) P.focused = leaves(sib)[0].id;
+  return true;
+}
+// Put a card somewhere: an empty pane, else split the largest pane along its longer side (up to 9 panes),
+// else replace the oldest card that isn't running or pinned. Returns the leaf, or null (still in the pickers).
+function place(cardId) {
+  const have = leafOf(cardId);
+  if (have) return have;
+  const ls = leaves(P.tree);
+  const empty = ls.find((l) => !l.card);
+  if (empty) { empty.card = cardId; return empty; }
+  if (ls.length < MAX_AUTO) {
+    const R = rects(P.tree, boardBox());
+    let big = ls[0], area = -1;
+    for (const l of ls) { const r = R.get(l.id), a = r.w * r.h; if (a > area) { area = a; big = l; } }
+    const r = R.get(big.id);
+    return splitLeaf(big.id, r.w >= r.h ? "row" : "col", cardId);
+  }
+  const meta = new Map(lastCat.map((c) => [c.id, c]));
+  const old = ls.filter((l) => { const m = meta.get(l.card); return m && m.board && !m.pinned && !m.running; })
+                .sort((x, y) => meta.get(x.card).created - meta.get(y.card).created)[0];
+  if (old) { old.card = cardId; return old; }
+  return null;
+}
+// First run: master/stack. The main card on the left, the rest (and always the to-do list) stacked on the right.
+function defaultPanes(s, cat) {
+  const mine = cat.filter((c) => c.board);
+  const main = (s.board.focus && mine.find((c) => c.id === s.board.focus)) || mine[0];
+  const mainId = main ? main.id : "sys-welcome";
+  const stack = mine.filter((c) => c.id !== mainId).slice(0, 3).map((c) => c.id);
+  if (s.timers.length) stack.push("sys-rem");
+  stack.push("sys-todo");
+  const col = (ids) => ids.length === 1 ? mkLeaf(ids[0]) : { id: "s" + uid(), dir: "col", ratio: clampR(1 / ids.length), a: mkLeaf(ids[0]), b: col(ids.slice(1)) };
+  const tree = { id: "s" + uid(), dir: "row", ratio: .58, a: mkLeaf(mainId), b: col(stack) };
+  return { tree, focused: leaves(tree)[0].id, zoom: false, seen: Math.max(0, ...mine.map((c) => c.created)) };
+}
+function loadPanes(s, cat) {
+  const p = s.panes;
+  if (p && p.tree && (p.tree.dir || "card" in p.tree)) {
+    const q = JSON.parse(JSON.stringify(p));
+    q.zoom = !!q.zoom; q.seen = q.seen || 0;
+    if (!leaves(q.tree).some((l) => l.id === q.focused)) q.focused = leaves(q.tree)[0].id;
+    return q;
+  }
+  const d = defaultPanes(s, cat);
+  setTimeout(savePanes, 0);
+  return d;
+}
+// Keep the tree in step with the cards: panes of removed cards close; cards the assistant made since we last
+// looked get placed automatically.
+function reconcile(cat) {
+  const ids = new Set(cat.map((c) => c.id));
+  let changed = false;
+  for (const l of leaves(P.tree)) {
+    if (l.card && !ids.has(l.card)) { l.card = null; closeLeaf(l.id); changed = true; }
+  }
+  const fresh = cat.filter((c) => c.board && c.created > P.seen && !leafOf(c.id)).sort((x, y) => x.created - y.created);
+  for (const c of fresh) place(c.id);
+  const newest = Math.max(P.seen || 0, ...cat.filter((c) => c.board).map((c) => c.created));
+  if (newest !== P.seen) { P.seen = newest; changed = true; }
+  return changed || fresh.length > 0;
+}
+// The assistant's set_layout: "focus" with a card zooms that card's pane (placing it first); "grid" unzooms.
+function syncLayout(s) {
+  const b = s.board, key = b.layout === "focus" && b.focus ? "focus:" + b.focus : (b.layout || "grid");
+  if (key === lastLayoutKey) return false;
+  const prev = lastLayoutKey;
+  lastLayoutKey = key;
+  if (key.startsWith("focus:")) {
+    let l = place(b.focus);
+    if (!l) { l = focusedLeaf(); l.card = b.focus; }
+    P.focused = l.id; P.zoom = true;
+    return true;
+  }
+  if (prev && prev.startsWith("focus:") && key === "grid" && P.zoom) { P.zoom = false; return true; }
+  return false;
+}
+
+// Pane commands from the assistant (arrange_panes tool), applied once each, in order.
+let opSeq = null;
+function applyPaneOps(s) {
+  const q = s.pane_ops || { seq: 0, ops: [] };
+  if (opSeq === null) { opSeq = q.seq || 0; return false; }      // don't replay old commands on (re)open
+  let changed = false;
+  for (const o of q.ops || []) {
+    if (!(o.seq > opSeq)) continue;
+    opSeq = o.seq;
+    try { if (paneOp(o)) changed = true; } catch (e) { console.warn("pane op failed", o, e); }
+  }
+  return changed;
+}
+function setSize(leaf, frac) {            // the pane's share of its nearest split
+  const f = findNode(P.tree, leaf.id);
+  if (!f || !f.parent || !(frac > 0)) return;
+  f.parent.ratio = clampR(f.parent.a === f.node ? frac : 1 - frac);
+}
+function paneOp(o) {
+  const at = (c) => (c ? leafOf(c) : null);
+  const target = at(o.next_to) || focusedLeaf();
+  switch (o.op) {
+    case "split": {
+      const had = at(o.card);
+      if (had && had !== target) { had.card = null; closeLeaf(had.id); }
+      const l = splitLeaf((at(o.next_to) || focusedLeaf()).id, o.direction === "down" ? "col" : "row", o.card || null);
+      if (!l) return false;
+      if (o.size) setSize(l, o.size);
+      P.focused = l.id; P.zoom = false;
+      return true;
+    }
+    case "show": {
+      const t = at(o.replace) || target, other = at(o.card);
+      if (other && other !== t) other.card = t.card;
+      t.card = o.card || null; P.focused = t.id;
+      return true;
+    }
+    case "place": { const l = place(o.card); if (l) P.focused = l.id; return !!l; }
+    case "close": { const l = at(o.card); if (!l) return false; l.card = null; closeLeaf(l.id); return true; }
+    case "zoom": { const l = at(o.card) || place(o.card); if (!l) return false; P.focused = l.id; P.zoom = true; return true; }
+    case "unzoom": P.zoom = false; return true;
+    case "equalize": (function walk(n) { if (n.dir) { n.ratio = .5; walk(n.a); walk(n.b); } })(P.tree); return true;
+    case "resize": { const l = at(o.card); if (!l) return false; setSize(l, o.size); return true; }
+    case "reset": P = defaultPanes(S, lastCat); return true;
+  }
+  return false;
+}
+
+function savePanes() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { if (P) api("panes", P).catch(() => {}); }, 400);
+}
+function commit() { renderPanes(); savePanes(); }
+
+function paneEl(id) {
+  let p = paneEls.get(id);
+  if (p) return p;
+  const body = el("div", { class: "pane-body" });
+  const sel = el("select", { title: "Card shown in this pane" });
+  sel.addEventListener("change", () => { assign(id, sel.value || null); sel.blur(); });
+  const act = (fn) => (e) => { e.stopPropagation(); P.focused = id; fn(); };
+  const bar = el("div", { class: "pbar" }, sel,
+    el("button", { class: "tbtn", title: "Split right (Ctrl+D)", onclick: act(() => doSplit("row")) }, "Split →"),
+    el("button", { class: "tbtn", title: "Split down (Ctrl+Shift+D)", onclick: act(() => doSplit("col")) }, "Split ↓"),
+    el("button", { class: "tbtn", title: "Zoom (Ctrl+Shift+Enter)", onclick: act(() => toggleZoom()) }, "Zoom"),
+    el("button", { class: "tbtn", title: "Close pane (Ctrl+W)", onclick: act(doClose) }, "✕"));
+  const e = el("section", { class: "pane", "data-leaf": id }, body, bar, el("div", { class: "ztag" }, "Zoomed · Esc to return"));
+  e.addEventListener("pointerdown", () => setFocus(id));
+  p = { el: e, body, sel, selSig: "", pick: null, pickSig: "" };
+  paneEls.set(id, p);
+  return p;
+}
+function pickerEl(p, id) {
+  const shown = new Set(leaves(P.tree).map((l) => l.card).filter(Boolean));
+  const sig = JSON.stringify(lastCat.map((c) => [c.id, c.title, shown.has(c.id)]));
+  if (p.pick && p.pickSig === sig) return p.pick;
+  p.pickSig = sig;
+  p.pick = el("div", { class: "pick" }, el("h3", {}, "Pick a card"),
+    el("div", { class: "opts" }, lastCat.map((c) => el("button", { onclick: () => assign(id, c.id) }, el("span", {}, c.title), shown.has(c.id) ? el("small", { title: "Already in another pane: picking it swaps the two" }, "shown") : null))),
+    el("div", { class: "keys" }, el("span", {}, el("kbd", {}, "Ctrl D"), " split right"), el("span", {}, el("kbd", {}, "Ctrl ⇧ D"), " split down"),
+      el("span", {}, el("kbd", {}, "Ctrl W"), " close"), el("span", {}, el("kbd", {}, "Alt ←↑↓→"), " move")));
+  return p.pick;
+}
+function updateSelect(p, l) {
+  const sig = JSON.stringify([l.card, lastCat.map((c) => [c.id, c.title])]);
+  if (p.selSig === sig || document.activeElement === p.sel) return;
+  p.selSig = sig;
+  p.sel.replaceChildren(el("option", { value: "" }, "Empty pane"), ...lastCat.map((c) => el("option", { value: c.id }, c.title.length > 48 ? c.title.slice(0, 47) + "…" : c.title)));
+  p.sel.value = l.card || "";
+}
+function buildSplit(n) {
+  if (!n.dir) return paneEl(n.id).el;
+  const e = el("div", { class: "split " + n.dir, "data-split": n.id });
+  const div = el("div", { class: "divider", title: "Drag to resize · double-click to even out" });
+  div.addEventListener("pointerdown", (ev) => startDrag(ev, n.id, div));
+  div.addEventListener("dblclick", () => { const f = findNode(P.tree, n.id); if (f) { f.node.ratio = .5; commit(); } });
+  e.append(buildSplit(n.a), div, buildSplit(n.b));
+  splitEls.set(n.id, e);
+  return e;
+}
+function applyRatio(n) {
+  const e = splitEls.get(n.id);
+  if (!e) return;
+  e.children[0].style.flex = `${n.ratio} 1 0px`;
+  e.children[2].style.flex = `${1 - n.ratio} 1 0px`;
+}
+function renderPanes() {
+  if (!P || !S) return;
+  const board = $("board");
+  if (board.firstChild !== paneRoot || board.children.length !== 1) board.replaceChildren(paneRoot);
+  const sig = shape(P.tree);
+  if (sig !== shapeSig) {                              // the shape changed: rebuild containers, reuse pane elements
+    shapeSig = sig;
+    splitEls.clear();
+    paneRoot.replaceChildren(buildSplit(P.tree));
+    const live = new Set(leaves(P.tree).map((l) => l.id));
+    for (const id of [...paneEls.keys()]) if (!live.has(id)) paneEls.delete(id);
+  }
+  (function walk(n) { if (n.dir) { applyRatio(n); walk(n.a); walk(n.b); } })(P.tree);
+  const ls = leaves(P.tree);
+  if (!ls.some((l) => l.id === P.focused)) P.focused = ls[0].id;
+  for (const l of ls) {
+    const p = paneEl(l.id), card = contentEl(l.card);
+    const node = card || pickerEl(p, l.id);
+    if (p.body.firstChild !== node || p.body.childNodes.length !== 1) p.body.replaceChildren(node);
+    p.el.classList.toggle("empty", !card);
+    p.el.classList.toggle("focused", l.id === P.focused);
+    updateSelect(p, l);
+  }
+  paneRoot.classList.toggle("multi", ls.length > 1);
+  paneRoot.classList.toggle("zoomed", !!P.zoom && ls.length > 1);
+}
+
+/* pane actions, for keys and buttons */
+const panesOn = () => P && S && S.board.layout !== "ambient";
+function setFocus(id) {
+  if (!P || P.focused === id) return;
+  P.focused = id;
+  for (const [lid, p] of paneEls) p.el.classList.toggle("focused", lid === id);
+  savePanes();
+}
+function doSplit(dir) {
+  const f = focusedLeaf();
+  if (P.zoom) P.zoom = false;
+  const nu = splitLeaf(f.id, dir, nextUnshown());
+  if (!nu) return toast("That's as many panes as fit");
+  P.focused = nu.id;
+  commit();
+}
+function doClose() {
+  if (!closeLeaf(focusedLeaf().id)) return toast("That's the last pane");
+  P.zoom = false;
+  commit();
+}
+function assign(leafId, cardId) {
+  const t = leaves(P.tree).find((x) => x.id === leafId);
+  if (!t) return;
+  if (cardId) { const other = leafOf(cardId); if (other && other !== t) other.card = t.card; }   // swap
+  t.card = cardId || null;
+  P.focused = leafId;
+  commit();
+}
+function toggleZoom(on) {
+  P.zoom = on === undefined ? !P.zoom : on;
+  if (!P.zoom && S && S.board.layout === "focus") api("layout", { mode: "grid" });   // the assistant's focus ends too
+  commit();
+}
+function zoomCard(cardId) {
+  const l = leafOf(cardId);
+  if (!l) return;
+  const same = P.focused === l.id;
+  P.focused = l.id;
+  toggleZoom(same ? !P.zoom : true);
+}
+function equalize() { (function walk(n) { if (n.dir) { n.ratio = .5; walk(n.a); walk(n.b); } })(P.tree); commit(); }
+function cycle(d) {
+  const ls = leaves(P.tree), i = ls.findIndex((l) => l.id === P.focused);
+  P.focused = ls[(i + d + ls.length) % ls.length].id;
+  commit();
+}
+// Move to the geometrically nearest pane in a direction (measured on screen; unzooms first, like tmux).
+function moveFocus(dir) {
+  if (P.zoom) { P.zoom = false; renderPanes(); }
+  const cur = paneEls.get(focusedLeaf().id);
+  if (!cur) return;
+  const a = cur.el.getBoundingClientRect();
+  let best = null, bestScore = Infinity;
+  for (const l of leaves(P.tree)) {
+    if (l.id === P.focused) continue;
+    const p = paneEls.get(l.id);
+    if (!p) continue;
+    const b = p.el.getBoundingClientRect();
+    let gap, lo, hi, blo, bhi;
+    if (dir === "left") { if (b.right > a.left + 2) continue; gap = a.left - b.right; }
+    else if (dir === "right") { if (b.left < a.right - 2) continue; gap = b.left - a.right; }
+    else if (dir === "up") { if (b.bottom > a.top + 2) continue; gap = a.top - b.bottom; }
+    else { if (b.top < a.bottom - 2) continue; gap = b.top - a.bottom; }
+    if (dir === "left" || dir === "right") { lo = a.top; hi = a.bottom; blo = b.top; bhi = b.bottom; }
+    else { lo = a.left; hi = a.right; blo = b.left; bhi = b.right; }
+    const overlap = Math.min(hi, bhi) - Math.max(lo, blo);
+    const off = Math.abs((lo + hi) / 2 - (blo + bhi) / 2);
+    const score = gap + (overlap > 0 ? 0 : 10000) + off * .25;
+    if (score < bestScore) { bestScore = score; best = l; }
+  }
+  if (best) { P.focused = best.id; commit(); }
+}
+// Nudge the nearest split around the focused pane that runs the right way; the divider moves with the arrow.
+function nudge(dir) {
+  const want = dir === "left" || dir === "right" ? "row" : "col";
+  const path = pathTo(P.tree, focusedLeaf().id) || [];
+  const sp = path.slice(0, -1).reverse().find((n) => n.dir === want);
+  if (!sp) return;
+  sp.ratio = clampR(sp.ratio + (dir === "right" || dir === "down" ? .05 : -.05));
+  commit();
+}
+function startDrag(ev, splitId, div) {
+  const f = findNode(P.tree, splitId), e = splitEls.get(splitId);
+  if (!f || !e || ev.button !== 0) return;
+  ev.preventDefault();
+  try { div.setPointerCapture(ev.pointerId); } catch (_) { /* synthetic events have no live pointer */ }
+  div.classList.add("drag");
+  const r = e.getBoundingClientRect(), n = f.node;
+  const move = (m) => { n.ratio = clampR(n.dir === "row" ? (m.clientX - r.left) / r.width : (m.clientY - r.top) / r.height); applyRatio(n); };
+  const end = () => {
+    div.classList.remove("drag");
+    div.removeEventListener("pointermove", move); div.removeEventListener("pointerup", end); div.removeEventListener("pointercancel", end);
+    savePanes();
+  };
+  div.addEventListener("pointermove", move); div.addEventListener("pointerup", end); div.addEventListener("pointercancel", end);
+}
+// Ghostty-style keys. Ctrl+Alt+arrows also work where the desktop doesn't take them (GNOME uses them for
+// workspaces), so plain Alt+arrows move too, and Alt+Shift+arrows resize.
+function paneKey(e) {
+  if (!(e.ctrlKey || e.altKey) || e.metaKey || !panesOn()) return false;
+  const C = e.ctrlKey, Sh = e.shiftKey, A = e.altKey, code = e.code;
+  const arrow = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }[e.key];
+  let fn = null;
+  if (arrow && A) fn = () => (Sh ? nudge(arrow) : moveFocus(arrow));
+  else if (C && !A && code === "KeyD") fn = () => doSplit(Sh ? "col" : "row");
+  else if (C && !A && code === "KeyW") fn = doClose;
+  else if (C && !A && !Sh && (code === "BracketLeft" || code === "BracketRight")) fn = () => cycle(code === "BracketRight" ? 1 : -1);
+  else if (C && Sh && !A && e.key === "Enter") fn = () => toggleZoom();
+  else if (C && !A && ((Sh && code === "KeyE") || code === "Equal")) fn = equalize;
+  if (!fn) return false;
+  e.preventDefault();
+  if (e.target.tagName === "SELECT") e.target.blur();
+  fn();
+  return true;
 }
 
 /* ---------------------------------------------------------------- Jarvis rail */
@@ -660,11 +1112,20 @@ function close() { api("close", {}); }
 function shush() { api("shush", {}).then(again); }
 function toggleVoice() { if (!S || !S.voice.available) return; const muted = !S.voice.muted; api("mute", { muted }).then(() => { toast(muted ? "Voice off" : "Voice on"); again(); }); }
 function toggleMic() { const off = !S.voice.mic_off; api("mic", { off }).then(() => { toast(off ? "Not listening" : "Listening for “Hey Jarvis”"); again(); }); }
+// N: jump to the to-do box, putting the To-do card in a pane first if it isn't shown.
+function focusTodo() {
+  if (panesOn()) {
+    const l = leafOf("sys-todo") || place("sys-todo") || (() => { const f = focusedLeaf(); f.card = "sys-todo"; return f; })();
+    if (P.zoom && P.focused !== l.id) P.zoom = false;
+    P.focused = l.id;
+    commit();
+  }
+  const a = $("addInput"); if (a) a.focus();
+}
 function setLayout(mode) { api("layout", { mode }).then(again); }
 document.querySelectorAll("#layoutSeg button").forEach((b) => b.addEventListener("click", () => {
-  if (b.dataset.mode !== "focus") return setLayout(b.dataset.mode);
-  const first = S && S.board.cards.find((c) => c.job && c.job.status === "running") || (S && S.board.cards[0]);
-  if (first) cardAction(first.id, "focus"); else toast("Nothing to focus on yet");
+  if (b.dataset.mode === "grid" && P && P.zoom) { P.zoom = false; commit(); }     // "Panes" also unzooms
+  setLayout(b.dataset.mode);
 }));
 async function send(q) {
   if (!q) return;
@@ -774,18 +1235,20 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) setAs
 window.setAsleep = setAsleep;   // the GTK window calls this when it gains or loses focus (WebKit's own focus events are unreliable)
 
 document.addEventListener("keydown", (e) => {
-  const typing = e.target.tagName === "INPUT";
+  const typing = e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.isContentEditable;
   if (e.key === "Escape") {
     if (countdown) return cancelEnd();
+    if (!typing && P && P.zoom && panesOn()) return toggleZoom(false);          // Esc unzooms a pane first
     if (S && S.voice.speaking && !(typing && e.target.value)) return shush();
     if (typing && e.target.value) { e.target.value = ""; return; }
     if (typing) { e.target.blur(); return; }
     if (S && S.board.layout && S.board.layout !== "grid") return setLayout("grid");
     return close();
   }
+  if (!typing && paneKey(e)) return;                                         // split-pane keys (all use Ctrl or Alt)
   if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.key === "/") { e.preventDefault(); $("askInput").focus(); }
-  else if (e.key === "n") { e.preventDefault(); const a = $("addInput"); if (a) a.focus(); }
+  else if (e.key === "n") { e.preventDefault(); focusTodo(); }
   else if (e.key === "m") { e.preventDefault(); toggleVoice(); }
   else if (e.key === "f") { e.preventDefault(); setLayout(S && S.board.layout === "ambient" ? "grid" : "ambient"); }
 });

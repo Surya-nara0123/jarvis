@@ -630,6 +630,74 @@ def edit_board(fn):
         return out
 
 
+PANES = STATE / "panes.json"         # the dashboard's split-pane tree (Ghostty/tmux style), saved by the page
+
+
+PANE_OPS = STATE / "pane-ops.json"   # pane commands from the assistant; the page applies the ones it hasn't seen
+PANE_OP_NAMES = ("split", "show", "place", "close", "zoom", "unzoom", "equalize", "resize", "reset")
+
+
+def queue_pane_op(op):
+    """Queue one pane command for the dashboard page (which owns the layout and its geometry)."""
+    if op.get("op") not in PANE_OP_NAMES:
+        return None
+    with locked("paneops"):
+        q = read_json(PANE_OPS, {"seq": 0, "ops": []})
+        seq = int(q.get("seq", 0)) + 1
+        ops = [o for o in q.get("ops", []) if isinstance(o, dict)][-19:] + [{**op, "seq": seq, "ts": time.time()}]
+        write_json(PANE_OPS, {"seq": seq, "ops": ops})
+    return seq
+
+
+def panes_summary():
+    """The pane layout in words, for the assistant: which card is where."""
+    p = read_json(PANES, None)
+    if not p or not isinstance(p.get("tree"), dict):
+        return "No panes yet (the dashboard lays them out when it opens)."
+    titles = {c["id"]: c.get("title", c["id"]) for c in board()["cards"]}
+    titles.update({"sys-todo": "To-do", "sys-rem": "Reminders", "sys-conn": "Connected services", "sys-welcome": "Welcome"})
+
+    def walk(n):
+        if "dir" in n:
+            side = " | " if n["dir"] == "row" else " / "
+            return f"[{walk(n['a'])}{side}{walk(n['b'])} @{round(n.get('ratio', .5) * 100)}%]"
+        c = n.get("card")
+        return (f"{titles.get(c, c)} ({c})" if c else "empty") + (" *focused" if n.get("id") == p.get("focused") else "")
+    return walk(p["tree"]) + (" (zoomed)" if p.get("zoom") else "") + \
+        "   [a | b] = side by side, [a / b] = stacked, @N% = share of the first."
+
+
+def clean_panes(p):
+    """Validate the split tree the page sends: leaves {id, card} and splits {id, dir, ratio, a, b}, at most 16 panes."""
+    if not isinstance(p, dict) or len(json.dumps(p)) > 20000:
+        return None
+    leaves = []
+
+    def node(n, depth):
+        if not isinstance(n, dict) or depth > 12:
+            raise ValueError
+        nid = str(n.get("id", ""))[:40] or "n"
+        if "dir" in n:
+            if n["dir"] not in ("row", "col"):
+                raise ValueError
+            r = n.get("ratio", .5)
+            r = min(.85, max(.15, float(r))) if isinstance(r, (int, float)) else .5
+            return {"id": nid, "dir": n["dir"], "ratio": round(r, 4), "a": node(n.get("a"), depth + 1),
+                    "b": node(n.get("b"), depth + 1)}
+        leaves.append(nid)
+        if len(leaves) > 16:
+            raise ValueError
+        card = n.get("card")
+        return {"id": nid, "card": str(card)[:80] if card else None}
+    try:
+        tree = node(p.get("tree"), 0)
+    except (ValueError, TypeError):
+        return None
+    seen = p.get("seen")
+    return {"tree": tree, "focused": str(p.get("focused") or "")[:40] or None, "zoom": bool(p.get("zoom")),
+            "seen": float(seen) if isinstance(seen, (int, float)) else 0}
+
+
 def timers():
     t = read_json(STATE / "timers.json", [])
     return t if isinstance(t, list) else []
@@ -714,7 +782,8 @@ class Dashboard:
                 "profile": self.profile(), "ask": bool(a["ask_command"]),
                 "briefing": bool(a["briefing_command"]), "night_mode": self.cfg["power"]["night_mode"],
                 "host": socket.gethostname(), "voice": voice_state(self.cfg), "conversation": conversation(),
-                "board": board(), "timers": timers()[:8], "assistant": a["assistant_name"],
+                "board": board(), "panes": read_json(PANES, None), "pane_ops": read_json(PANE_OPS, {"seq": 0, "ops": []}), "timers": timers()[:8],
+                "assistant": a["assistant_name"],
                 "wake": wake_phrase(self.cfg), "connectors": read_json(STATE / "connectors.json", []),
                 "approvals": pending_approvals(), "approval_mode": approval_mode(self.cfg),
                 "approval_modes": APPROVAL_MODES, "claude_usage": claude_usage()}
@@ -801,6 +870,12 @@ class Dashboard:
         if action == "layout":
             mode = body.get("mode") if body.get("mode") in ("grid", "focus", "ambient") else "grid"
             edit_board(lambda b: b.update(layout=mode, focus=b.get("focus") if mode == "focus" else None))
+            return {"ok": True}
+        if action == "panes":
+            p = clean_panes(body)
+            if p is None:
+                return {"error": "Bad pane layout."}
+            write_json(PANES, p)
             return {"ok": True}
         if action == "cancel_timer":
             due = body.get("due")

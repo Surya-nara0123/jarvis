@@ -55,7 +55,7 @@ It runs on your laptop. Wake word detection, speech recognition and (by default)
 - Anything you connect at claude.ai, such as Gmail, Google Calendar, Drive, Microsoft 365, Notion or Slack, plus your own MCP servers. Reading is free. Sending or changing anything needs your OK.
 
 **Screen**
-- A fullscreen dashboard with cards the assistant creates and updates: tables, charts, stats, lists, steps, links, images, countdowns and custom HTML. Layouts are grid, focus and ambient.
+- A fullscreen dashboard with cards the assistant creates and updates: tables, charts, stats, lists, steps, links, images, countdowns and custom HTML. The board is a set of **Ghostty-style split panes**, one card per pane, that you split, resize and move between with the keyboard. The assistant rearranges them too. There's also a **Calm** screen.
 - A desktop orb: a solid quarter circle resting in the screen corner that swells into an animated orb, like a liquid droplet, when you wake it, then melts back when it's done.
 
 **Background jobs**
@@ -197,12 +197,29 @@ After it answers, it keeps listening for `follow_up_seconds` (six by default), s
 `jarvis ui` opens a fullscreen window. It can also open by itself on your first unlock of the day; see `show_ui`.
 
 - **Left:** the clock, a greeting, your to-dos, timers and quick links.
-- **Centre:** the board, where the assistant puts cards. Switch layouts with the buttons or keys: **grid**, **focus** (one card large) and **ambient** (calm, clock and live cards only).
+- **Centre:** the board, as **split panes** like terminal splits in Ghostty or tmux. Each pane shows one card. Pick what a pane shows from its menu. **Panes** and **Calm** (clock and live cards only) are the two screens.
 - **Right:** the assistant's status (the animated eye), the conversation, an Ask box, quick actions (stop talking, quiet for thirty minutes, voice on or off, lock, end day) and the **Approvals** mode switch.
 - **Claude usage:** a live panel with your plan's five-hour session and weekly usage, with reset countdowns. It's read with your Claude Code login, the same numbers as `/usage`, and refreshes once a minute in the background.
 - **Approval prompts** appear at the top with **Allow**, **Always allow** and **Deny** buttons.
 
-Keys: `/` talk · `N` new to-do · `M` voice on/off · `F` calm layout · `Esc` close.
+Keys: `/` talk · `N` new to-do · `M` voice on/off · `F` calm layout · `Esc` close (unzooms first).
+
+**Split panes**
+
+| Keys | Action |
+|---|---|
+| `Ctrl+D` | Split the focused pane to the right |
+| `Ctrl+Shift+D` | Split the focused pane down |
+| `Alt+←/→/↑/↓` | Move to the pane in that direction (GNOME keeps `Ctrl+Alt+arrows` for workspaces) |
+| `Ctrl+[` / `Ctrl+]` | Previous / next pane |
+| `Alt+Shift+arrows` | Resize the focused pane |
+| `Ctrl+W` | Close the focused pane |
+| `Ctrl+Shift+Enter` | Zoom the focused pane to fill the board, and back |
+| `Ctrl+Shift+E` or `Ctrl+=` | Make all splits equal |
+
+You can also drag the borders between panes. New cards get a pane automatically: an empty one, or the biggest pane split along its longer side. A removed card's pane closes. The layout is saved in `~/.local/state/jarvis/panes.json`.
+
+**The assistant arranges panes too.** It has an `arrange_panes` tool with split (next to a card, right or down, with a size), show, place, close, zoom, unzoom, resize, equalize and reset. It uses this when it makes a card or starts a job, for example to put a comparison beside related results or zoom something you need to read. Its commands go through `~/.local/state/jarvis/pane-ops.json`, and the page applies them with its own geometry.
 
 Card components the assistant can use: `heading`, `text` (with **bold**), `stat`, `list`, `table`, `progress`, `steps`, `links`, `image`, `chart` (bar or line), `countdown`, and `html` (sandboxed, no network). Sizes run from `s` to `xl`, with accent colours.
 

@@ -494,9 +494,13 @@ about them with the remember tool when they'd want you to know them next time.
 Your screen. A fullscreen dashboard is usually in front of them. Speak briefly and SHOW the details: \
 whenever something is easier to see than hear (options to compare, numbers, lists, steps, links, a recipe, \
 a schedule, a summary of findings), put it on screen with show_card and pick the layout that suits the \
-content. Update a card instead of making a new one when it's the same topic. Use set_layout "focus" \
-to put one card front and centre, "ambient" for a calm screen, "grid" for the normal view. Remove cards \
-that are no longer useful.
+content. Update a card instead of making a new one when it's the same topic. The board is a set of split panes \
+(like terminal splits, a split tree the user arranges with the keyboard), one card per pane; new cards get a pane \
+automatically. Use set_layout "focus" with a card_id to zoom that card's pane to fill the board, "grid" to go back to \
+the normal split panes, "ambient" for a calm screen. You can also rearrange the panes yourself with \
+arrange_panes, and you should whenever it helps: when you make a card or start a job, put it where it makes sense \
+(split it beside a related card, give a big comparison more room, zoom something they need to read, close panes \
+that are finished). Check the current layout with list_cards first. Remove cards that are no longer useful.
 
 Background jobs. For anything that takes more than about twenty seconds (research, comparing options, \
 writing or editing documents, multi-step chores, watching or checking something), call start_job with \
@@ -736,19 +740,51 @@ def build_tools(service, job_id=None):
     async def remove_card(args):
         return ok("Removed." if service.remove_card(args["card_id"]) else "No such card.")
 
-    @tool("set_layout", "Arrange the screen: grid (normal), focus (one card big; give card_id) or ambient "
-                        "(calm: clock and live cards only).", {"mode": str, "card_id": str})
+    @tool("set_layout", "Arrange the screen. The board is a split tree of panes, one card per pane (the user splits, "
+                        "resizes and moves between panes with the keyboard). grid: the normal split panes (unzoom); "
+                        "focus: zoom the pane showing card_id to fill the board, placing the card in a pane first "
+                        "(give card_id); ambient: calm screen with the clock and live cards only.",
+          {"mode": str, "card_id": str})
     async def set_layout(args):
         return ok(service.set_layout(args.get("mode", "grid"), args.get("card_id")))
 
-    @tool("list_cards", "List the cards currently on screen (id, title, size, kind).", {})
+    @tool("list_cards", "List the cards on screen (id, title, size, kind) and the pane layout: which card is in "
+                        "which pane.", {})
     async def list_cards(args):
         b = J.board()
-        return ok(json.dumps({"layout": b["layout"], "focus": b.get("focus"),
+        return ok(json.dumps({"layout": b["layout"], "focus": b.get("focus"), "panes": J.panes_summary(),
                               "cards": [{k: c.get(k) for k in ("id", "title", "size", "kind")} for c in b["cards"]]}))
 
+    @tool("arrange_panes", "Rearrange the dashboard's split panes (Ghostty-style: every pane shows one card). "
+                           "op: split (put card_id in a new pane beside next_to, direction right or down, optional size "
+                           "0.15-0.85 = the new pane's share), show (put card_id in the pane of replace, or the focused "
+                           "pane; swaps if it was elsewhere), place (auto-place card_id), close (close card_id's pane), "
+                           "zoom (card_id fills the board), unzoom, equalize, resize (card_id's pane gets share size), "
+                           "reset (default layout). Card ids: your cards, plus sys-todo, sys-rem (reminders), sys-conn "
+                           "(connected services). New cards are auto-placed; use this to put them where they help.",
+          {"op": str, "card_id": str, "next_to": str, "direction": str, "size": float, "replace": str})
+    async def arrange_panes(args):
+        op = str(args.get("op", "")).lower()
+        o = {"op": op}
+        for src, dst in (("card_id", "card"), ("next_to", "next_to"), ("direction", "direction"), ("replace", "replace")):
+            if args.get(src):
+                o[dst] = str(args[src])[:80]
+        if args.get("size") is not None:
+            try:
+                o["size"] = min(.85, max(.15, float(args["size"])))
+            except (TypeError, ValueError):
+                pass
+        if op in ("split", "show", "place", "close", "zoom", "resize") and "card" not in o:
+            return ok("That needs a card_id.")
+        seq = J.queue_pane_op(o)
+        if not seq:
+            return ok("Unknown op. Use split, show, place, close, zoom, unzoom, equalize, resize or reset.")
+        note = "" if J.dashboard_open() else " The dashboard is closed; it applies pane changes while open."
+        return ok(f"Done ({op}).{note}")
+
     tools = [list_tasks, add_task, finish_task, remember, set_reminder, list_reminders, media, set_volume,
-             open_, notify, lock_screen, pause_listening, end_day, show_card, remove_card, set_layout, list_cards]
+             open_, notify, lock_screen, pause_listening, end_day, show_card, remove_card, set_layout, list_cards,
+             arrange_panes]
 
     if job_id is None:                   # only the conversation can start and manage jobs
         @tool("start_job", "Start a background job run by its own agent, with its own card on screen. "
