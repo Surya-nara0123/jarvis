@@ -1,2 +1,7 @@
 #!/bin/sh
+# macOS: the voice environment has everything (tomllib, pywebview, PyObjC); /usr/bin/python3 there is too old.
+if [ "$(uname -s)" = Darwin ]; then
+  D="${XDG_DATA_HOME:-$HOME/.local/share}/jarvis"
+  exec "$D/voice/bin/python" "$D/jarvis.py" "$@"
+fi
 exec /usr/bin/python3 "$HOME/.local/share/jarvis/jarvis.py" "$@"

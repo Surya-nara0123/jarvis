@@ -16,6 +16,8 @@ SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 say()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*"; }
 
+[[ "$(uname -s)" == Darwin ]] && { warn "This is the Linux installer. On macOS, run ./install-macos.sh"; exit 1; }
+
 # ---------------------------------------------------------------- 1. system packages
 need=()
 for p in python python-gobject python-cairo webkitgtk-6.0 webkit2gtk-4.1 gtk4 gtk3 pipewire-pulse libpulse; do
@@ -34,7 +36,7 @@ command -v paplay >/dev/null || { warn "paplay (from libpulse) not found"; exit 
 if [[ "$SRC" != "$DATA" ]]; then
   say "Copying the code to $DATA"
   mkdir -p "$DATA"
-  cp -r "$SRC"/{jarvis.py,jarvis_voice.py,jarvis_orb.py,jarvis_approvals.py,ui.html,orb.html,requirements.txt} "$DATA"/
+  cp -r "$SRC"/{jarvis.py,jarvis_platform.py,jarvis_voice.py,jarvis_orb.py,jarvis_approvals.py,ui.html,orb.html,requirements.txt} "$DATA"/
 fi
 
 # ---------------------------------------------------------------- 3. the voice service's Python

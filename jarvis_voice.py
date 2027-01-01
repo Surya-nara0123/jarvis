@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Jarvis voice: "Hey Jarvis", speech to text, a Claude agent that can do real work, and a natural voice.
 
-Runs as jarvis-voice.service with its own venv (~/.local/share/jarvis/voice).
+Runs as jarvis-voice.service (Linux) or the com.jarvis.voice LaunchAgent (macOS), with its own venv
+(~/.local/share/jarvis/voice). Microphone, speakers, media and desktop go through jarvis_platform.py.
 It listens while your screen is unlocked (see [listen] when in config.toml).
 
   wake word   any name you pick ("Hey Orion"): VAD + tiny Whisper, or openWakeWord  (local)
@@ -23,6 +24,7 @@ import numpy as np  # noqa: E402
 RATE, FRAME = 16000, 1280            # 80 ms frames, what the wake word model wants
 SEC = FRAME / RATE
 log = J.log
+OS = J.OS                            # the platform layer: parec/paplay/playerctl on Linux, sounddevice/osascript on macOS
 
 
 # ---------------------------------------------------------------- small helpers
@@ -44,14 +46,7 @@ CHIME_NOPE = tone([440, 330], ms=80, vol=0.12)
 
 def play_once(samples, rate=24000):
     """Fire-and-forget playback of a short sound."""
-    try:
-        p = subprocess.Popen(["paplay", "--raw", "--format=float32le", f"--rate={rate}", "--channels=1",
-                              "--client-name=Jarvis"], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        p.stdin.write(samples.tobytes())
-        p.stdin.close()
-        threading.Thread(target=p.wait, daemon=True).start()
-    except OSError:
-        pass
+    OS.play_once(samples, rate)
 
 
 class Sentences:
@@ -236,10 +231,10 @@ class Live:
 # ---------------------------------------------------------------- microphone
 
 class Mic:
-    """Raw 16 kHz mono from PipeWire via parec. Closed whenever we are not allowed to listen."""
+    """Raw 16 kHz mono (parec on Linux, sounddevice on macOS). Closed whenever we are not allowed to listen."""
 
     def __init__(self):
-        self.p, self.q = None, queue.Queue(maxsize=250)
+        self.p, self.q = None, queue.Queue(maxsize=250)     # p: the platform's audio source
         self.frames = self.clipped = 0
 
     def watch_level(self, f):
@@ -251,41 +246,35 @@ class Mic:
         ratio = self.clipped / (self.frames * FRAME)
         self.frames = self.clipped = 0
         if ratio > 0.02:
-            r = J.run(["pactl", "get-source-volume", "@DEFAULT_SOURCE@"])
-            m = re.search(r"(\d+)%", r.stdout if r else "")
-            if m and int(m.group(1)) > 15:
-                J.run(["pactl", "set-source-volume", "@DEFAULT_SOURCE@", f"{max(15, int(m.group(1)) - 10)}%"])
-                log(f"microphone was clipping ({ratio:.0%} of samples); input gain lowered from {m.group(1)}%")
+            gain = OS.input_gain()
+            if gain is not None and gain > 15:
+                OS.set_input_gain(max(15, gain - 10))
+                log(f"microphone was clipping ({ratio:.0%} of samples); input gain lowered from {gain}%")
 
     @property
     def open_(self):
-        return self.p is not None and self.p.poll() is None
+        return self.p is not None and self.p.alive()
 
     def open(self):
         if self.open_:
             return
         self.close()
-        self.p = subprocess.Popen(["parec", "--raw", "--format=s16le", f"--rate={RATE}", "--channels=1",
-                                   "--latency-msec=40", "--client-name=Jarvis"],
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        threading.Thread(target=self._read, args=(self.p,), daemon=True).start()
+        self.p = OS.open_mic(RATE, FRAME, self._put)
         log("microphone on")
 
-    def _read(self, p):
-        n = FRAME * 2
-        while True:
-            b = p.stdout.read(n)
-            if not b or len(b) < n:
-                return
-            f = np.frombuffer(b, np.int16)
+    def _put(self, f):
+        """One FRAME of int16 audio from the platform's reader thread (or audio callback)."""
+        try:
+            self.q.put_nowait(f)
+        except queue.Full:           # we fell behind: drop the oldest audio, never block the reader
+            try:
+                self.q.get_nowait()
+            except queue.Empty:
+                pass
             try:
                 self.q.put_nowait(f)
-            except queue.Full:       # we fell behind: drop the oldest audio, never block the reader
-                try:
-                    self.q.get_nowait()
-                except queue.Empty:
-                    pass
-                self.q.put_nowait(f)
+            except queue.Full:
+                pass
 
     def read(self, timeout=1.0):
         try:
@@ -304,11 +293,7 @@ class Mic:
 
     def close(self):
         if self.p:
-            self.p.terminate()
-            try:
-                self.p.wait(2)
-            except subprocess.TimeoutExpired:
-                self.p.kill()
+            self.p.close()
             log("microphone off")
         self.p = None
         self.drain()
@@ -352,8 +337,8 @@ class Speaker:
         with self.lock:
             self.gen += 1
             p = self.player
-        if p and p.poll() is None:
-            p.kill()
+        if p and p.alive():
+            p.stop()
         J.shush_local()
 
     @staticmethod
@@ -449,18 +434,13 @@ class Speaker:
                     self.on_start(text, len(text.split()) * 0.36)
                     J.speak_local(self.cfg, text, wait=True)
                     continue
-                p = subprocess.Popen(["paplay", "--raw", "--format=float32le", f"--rate={rate}", "--channels=1",
-                                      "--client-name=Jarvis"], stdin=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                p = OS.player(rate)              # paplay (Linux) or a sounddevice stream (macOS)
                 with self.lock:
                     self.player = p
-                J.write_json(J.STATE / "speech.json", {"pgid": p.pid})
+                if p.pid:                        # only a player process can be stopped from another process
+                    J.write_json(J.STATE / "speech.json", {"pgid": p.pid})
                 self.on_start(text, len(samples) / rate)
-                try:
-                    p.stdin.write(samples.astype(np.float32).tobytes())
-                    p.stdin.close()
-                except OSError:
-                    pass
+                p.write(samples.astype(np.float32))
                 p.wait()
             except Exception:
                 log("speech error:", traceback.format_exc())
@@ -470,7 +450,7 @@ class Speaker:
 
 # ---------------------------------------------------------------- the brain
 
-PERSONA = """You are {assistant}, {name}'s home assistant (they wake you by saying "{wake}"). You live on their Arch Linux laptop (GNOME on Wayland) \
+PERSONA = """You are {assistant}, {name}'s home assistant (they wake you by saying "{wake}"). You live on their {machine} \
 and you can really do things on it with your tools: run commands, read and write files, search and read the web, \
 open apps and links, control music and volume, set reminders, and manage their task list.
 
@@ -519,8 +499,8 @@ yes for that exact action; drafting is fine. Summarise mail in a sentence or two
 If a service they ask about isn't connected, say so and tell them they can connect it at \
 claude.ai/settings/connectors."""
 
-WORKER = """You are one of {assistant}'s background workers, doing a single job for {name} on their Arch Linux \
-laptop (GNOME). You have Claude Code's tools, {assistant}'s own tools and any connected services (email, \
+WORKER = """You are one of {assistant}'s background workers, doing a single job for {name} on their \
+{machine_short}. You have Claude Code's tools, {assistant}'s own tools and any connected services (email, \
 calendar, documents: find them with tool search). Nobody can answer questions while you work, \
 so make sensible choices yourself, but never do anything destructive or irreversible (deleting or \
 overwriting their files, sending messages, purchases, installing software, changing settings) unless the \
@@ -623,11 +603,6 @@ def build_tools(service, job_id=None):
     def ok(text):
         return {"content": [{"type": "text", "text": str(text)}]}
 
-    def sh(cmd):
-        r = J.run(cmd, timeout=10)
-        if r is None:
-            return f"{cmd[0]} is not available"
-        return (r.stdout.strip() or "done") if r.returncode == 0 else f"failed: {r.stderr.strip()[:300]}"
 
     @tool("list_tasks", "List the user's open tasks and what they finished today.", {})
     async def list_tasks(args):
@@ -669,37 +644,24 @@ def build_tools(service, job_id=None):
           {"action": str})
     async def media(args):
         a = args["action"].strip().lower()
-        if a == "status":
-            return ok(sh(["playerctl", "metadata", "--format", "{{status}}: {{artist}} - {{title}}"]))
-        if a not in ("play", "pause", "play-pause", "next", "previous", "stop"):
+        if a not in ("status",) + J.PL.MEDIA_ACTIONS:
             return ok("Unknown action.")
-        return ok(sh(["playerctl", a]))
+        return ok(OS.media(a))             # playerctl (MPRIS) on Linux; Music/Spotify via AppleScript on macOS
 
     @tool("set_volume", "Set the speaker volume in percent (0-100), or pass change like +10 / -10.",
           {"percent": int, "relative": bool})
     async def set_volume(args):
-        p = int(args["percent"])
-        if args.get("relative"):
-            val = f"{abs(p)}%{'+' if p >= 0 else '-'}"
-        else:
-            val = f"{max(0, min(100, p)) / 100:.2f}"
-        return ok(sh(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", val]) + "; now " +
-                  sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]))
+        return ok(OS.set_volume(int(args["percent"]), bool(args.get("relative"))))
 
-    @tool("open", "Open a URL, file or folder with the default app, or launch an app by its desktop id "
-                  "(like firefox or org.gnome.Nautilus).", {"target": str})
+    @tool("open", OS.open_help, {"target": str})
     async def open_(args):
-        t = args["target"].strip()
-        if re.match(r"^[a-z][a-z0-9+.-]*://", t) or t.startswith(("/", "~")):
-            J.Desktop(service.cfg).launch(["gio", "open", os.path.expanduser(t)])
-        else:
-            J.Desktop(service.cfg).launch(["gtk-launch", t])
+        J.Desktop(service.cfg).open(args["target"])    # gio open / gtk-launch on Linux; open / open -a on macOS
         return ok("Opening it.")
 
     @tool("notify", "Show a desktop notification, for things better read than heard (links, numbers, text).",
           {"title": str, "body": str})
     async def notify(args):
-        return ok(sh(["notify-send", "-a", "Jarvis", args["title"], args.get("body", "")]))
+        return ok(OS.notify(args["title"], args.get("body", "")))
 
     @tool("lock_screen", "Lock the screen.", {})
     async def lock_screen(args):
@@ -852,9 +814,9 @@ class Agent:
             pass
         who = {"name": c["assistant"]["name"], "assistant": c["assistant"]["assistant_name"]}
         if job_id:
-            persona = WORKER.format(card=job_id, **who) + mem
+            persona = WORKER.format(card=job_id, **who, **OS.persona_words()) + mem
         else:
-            persona = PERSONA.format(wake=J.wake_phrase(c), memory=mem, connectors=CONNECTORS, **who)
+            persona = PERSONA.format(wake=J.wake_phrase(c), memory=mem, connectors=CONNECTORS, **who, **OS.persona_words())
         # Approvals on: every tool call Claude Code would ask about comes to our callback, which runs routine
         # ones at once and asks you about risky ones. Off: the [agent] permission_mode decides alone.
         perms = {"permission_mode": a["permission_mode"]}
@@ -1223,7 +1185,7 @@ class Voice:
 
     def announce(self, text, title):
         """Tell them a job finished: out loud only if they are here; the card and chat keep the details."""
-        J.run(["notify-send", "-a", "Jarvis", title, text[:300]])
+        OS.notify(title, text[:300])
         if not self.present() or not self.cfg["voice"]["enabled"] or J.voice_muted():
             return
         parts = Sentences().feed(text + "\n") or [text]
@@ -1274,7 +1236,7 @@ class Voice:
             J.write_json(J.STATE / "timers.json", [x for x in t if x["due"] > time.time()])
         for x in due:
             log("reminder:", x["text"])
-            J.run(["notify-send", "-a", "Jarvis", "-u", "critical", "Reminder", x["text"]])
+            OS.notify("Reminder", x["text"], urgent=True)
             play_once(CHIME_WAKE)
             self.speaker.say(f"Reminder: {x['text']}")
 
@@ -1664,11 +1626,12 @@ def wake_test(seconds=4):
     cfg = J.load_config()
     w = WhisperWake(cfg, VAD, WhisperModel)
     print(f"Say \"{J.wake_phrase(cfg)}\" now ({seconds} seconds)…", flush=True)
-    p = subprocess.Popen(["parec", "--raw", "--format=s16le", f"--rate={RATE}", "--channels=1", "--latency-msec=40"],
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    frames = []
+    src = OS.open_mic(RATE, FRAME, frames.append)
     time.sleep(seconds)
-    p.terminate()
-    pcm = np.frombuffer(p.stdout.read(), np.int16)
+    src.close()
+    time.sleep(0.1)                      # let the reader hand over its last frame
+    pcm = np.concatenate(frames) if frames else np.zeros(0, np.int16)
     if not len(pcm):
         sys.exit("The microphone gave no audio.")
     peak = int(np.abs(pcm).max())
@@ -1700,7 +1663,7 @@ def main():
                 v.mic.close()
             time.sleep(min(60, 2 ** failures))
             if failures >= 5:
-                raise                             # let systemd restart us from scratch
+                raise                             # let systemd (or launchd) restart us from scratch
 
 
 if __name__ == "__main__":

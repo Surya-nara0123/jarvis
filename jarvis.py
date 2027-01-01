@@ -15,12 +15,16 @@
   jarvis status            what the assistant is doing
   jarvis mode [name]       approval mode: manual, accept_edits, auto or bypass
   jarvis screen off|on     check that screen control works on your desktop
-  jarvis orb               the desktop orb (run by systemd)
+  jarvis orb               the desktop orb (run by systemd, or launchd on macOS)
 """
 import datetime as dt, fcntl, json, os, re, shlex, shutil, signal, socket, subprocess, sys, threading, time, tomllib, traceback
 from contextlib import contextmanager
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import jarvis_platform as PL  # noqa: E402  (everything that differs between Linux and macOS)
+
+OS = PL.current
 HOME = Path.home()
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "jarvis"
 DATA = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "jarvis"
@@ -95,20 +99,8 @@ def load_config():
     return cfg
 
 
-def log(*a):
-    print(*a, flush=True)
-
-
-def run(cmd, **kw):
-    """Run a command. A missing or failing tool is logged and never fatal."""
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=kw.pop("timeout", 15), **kw)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        log("command failed:", cmd[0], e)
-        return None
-    if r.returncode:
-        log("command failed:", " ".join(cmd), r.stderr.strip()[:200])
-    return r
+log = PL.log
+run = PL.run        # a missing or failing tool is logged and never fatal
 
 
 def write_json(path, obj):
@@ -138,18 +130,8 @@ def locked(name):
 
 
 def sd_notify(msg):
-    """Talk to systemd (readiness and watchdog) without any extra library."""
-    addr = os.environ.get("NOTIFY_SOCKET")
-    if not addr:
-        return
-    if addr[0] == "@":
-        addr = "\0" + addr[1:]
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC) as s:
-            s.connect(addr)
-            s.sendall(msg.encode())
-    except OSError:
-        pass
+    """Readiness and watchdog pings for systemd (a no-op under launchd on macOS)."""
+    OS.sd_notify(msg)
 
 
 # ---------------------------------------------------------------- tasks
@@ -249,25 +231,14 @@ def voice_command(cfg):
     piper = DATA / "voice/bin/piper"
     if piper.exists() and model.exists():
         rate = int(read_json(Path(f"{model}.json"), {}).get("audio", {}).get("sample_rate", 22050))
-        if shutil.which("paplay"):
-            player = f"paplay --raw --format=s16le --rate={rate} --channels=1"
-        elif shutil.which("aplay"):
-            player = f"aplay -q -t raw -f S16_LE -r {rate} -c 1"
-        else:
-            player = None
-        if player:
-            try:
-                scale = 1 / max(0.5, min(2.0, float(v["speed"])))
-            except (TypeError, ValueError):
-                scale = 1.0
-            pipe = (f"{shlex.quote(str(piper))} -m {shlex.quote(str(model))} --length-scale {scale:.2f} "
-                    f"--output-raw 2>/dev/null | {player}")
+        try:
+            scale = 1 / max(0.5, min(2.0, float(v["speed"])))
+        except (TypeError, ValueError):
+            scale = 1.0
+        pipe = OS.piper_pipeline(piper, model, scale, rate)   # Linux: raw into paplay; macOS: a WAV into afplay
+        if pipe:
             return ["sh", "-c", pipe], "stdin"
-    if shutil.which("spd-say"):
-        return ["spd-say", "--wait", "-e"], "stdin"
-    if shutil.which("espeak-ng"):
-        return ["espeak-ng", "--stdin"], "stdin"
-    return None, None
+    return OS.fallback_tts()                                   # spd-say / espeak-ng, or macOS's say
 
 
 def speakable(text, limit=700):
@@ -480,13 +451,8 @@ def set_mic(off, minutes=None):
 
 
 def session_locked():
-    """True while the screen is locked (GNOME and KDE tell logind)."""
-    r = run(["loginctl", "show-user", str(os.getuid()), "-p", "Display", "--value"], timeout=3)
-    sid = r.stdout.strip() if r and r.returncode == 0 else ""
-    if not sid:
-        return False
-    r = run(["loginctl", "show-session", sid, "-p", "LockedHint", "--value"], timeout=3)
-    return bool(r and r.stdout.strip() == "yes")
+    """True while the screen is locked (logind on Linux, the Quartz session on macOS)."""
+    return OS.session_locked()
 
 
 def voice_state(cfg):
@@ -532,53 +498,31 @@ class Desktop:
     def __init__(self, cfg):
         self.cfg, self.p = cfg, cfg["power"]
 
+    """Screen, lock, sleep and launching apps. The platform layer (jarvis_platform.py) does the OS part."""
+
     def screen(self, on):
         custom = self.p["screen_on" if on else "screen_off"]
         if custom:
             return run(custom)
-        de, word = os.environ.get("XDG_CURRENT_DESKTOP", "").lower(), "on" if on else "off"
-        if "hyprland" in de:   # 0.55+ with a Lua config first, then the older syntax
-            act = "enable" if on else "disable"
-            r = run(["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "%s" })' % act])
-            if not r or r.stdout.strip() != "ok":
-                run(["hyprctl", "dispatch", "dpms", word])
-        elif "sway" in de:
-            run(["swaymsg", f"output * power {word}"])
-        elif "niri" in de:
-            run(["niri", "msg", "action", f"power-{word}-monitors"])
-        elif "kde" in de:
-            run(["kscreen-doctor", "--dpms", word])
-        elif "gnome" in de:
-            run(["busctl", "--user", "set-property", "org.gnome.Mutter.DisplayConfig",
-                 "/org/gnome/Mutter/DisplayConfig", "org.gnome.Mutter.DisplayConfig",
-                 "PowerSaveMode", "i", "0" if on else "3"])
-        elif os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
-            run(["xset", "dpms", "force", word])
-        else:
-            log("unknown desktop: set screen_on and screen_off in config.toml")
+        OS.screen(on)
 
     def lock(self):
-        r = run(["loginctl", "show-user", str(os.getuid()), "-p", "Display", "--value"])
-        if r and r.stdout.strip():
-            run(["loginctl", "lock-session", r.stdout.strip()])
-            return True
-        return False
+        return OS.lock()
 
     def suspend(self):
-        run(["systemctl", "suspend"], timeout=60)
+        OS.suspend()
 
     def launch(self, cmd):
-        # Separate unit, so restarting the assistant never closes your apps.
-        run(["systemd-run", "--user", "--collect", "--quiet", "--"] + cmd)
+        # Detached (a systemd unit on Linux, its own session on macOS), so restarting the assistant never closes your apps.
+        OS.launch(cmd)
+
+    def open(self, target):
+        OS.open(target)
 
     @staticmethod
     def battery():
         """(percent, discharging), or None on a machine without a battery."""
-        for b in Path("/sys/class/power_supply").glob("BAT*"):
-            try:
-                return int((b / "capacity").read_text()), (b / "status").read_text().strip() == "Discharging"
-            except (OSError, ValueError):
-                pass
+        return OS.battery()
 
 
 def night(cfg):
@@ -762,14 +706,14 @@ class Dashboard:
 
     def stop(self):
         self.server.shutdown()
+        self.server.server_close()
         if read_json(STATE / "dashboard.json", {}).get("pid") == os.getpid():
             (STATE / "dashboard.json").unlink(missing_ok=True)
 
     def profile(self):
         t, v = self.profile_cache
-        if time.time() - t > 20 and shutil.which("powerprofilesctl"):
-            r = run(["powerprofilesctl", "get"], timeout=3)
-            v = r.stdout.strip() if r and r.returncode == 0 else None
+        if time.time() - t > 20:
+            v = OS.power_profile()            # power-profiles-daemon on Linux; macOS has none (None)
             self.profile_cache = (time.time(), v)
         return v
 
@@ -977,6 +921,8 @@ def ui(cfg, serve_only=False):
             pass
         d.stop()
         return
+    if PL.IS_MAC:
+        return ui_mac(cfg)
     try:
         import gi
         gi.require_version("Gtk", "4.0")
@@ -1047,6 +993,99 @@ def ui(cfg, serve_only=False):
     app.run([sys.argv[0]])
 
 
+DASH_RAISE = STATE / "dashboard-raise.json"   # macOS: a second `jarvis ui` asks the open dashboard to come forward
+
+
+def ui_mac(cfg):
+    """The dashboard on macOS: the same page and server in a pywebview (Cocoa + WKWebView) window, fullscreen.
+
+    Esc and the close button behave as on Linux: the page asks the server to close, and the window goes.
+    Focus comes from Cocoa's key-window notifications (pywebview has no focus event), and is passed to the
+    page with setAsleep() and to the orb through dashboard.json, exactly like the GTK version."""
+    d = read_json(STATE / "dashboard.json", {})
+    if d.get("pid") not in (None, os.getpid()) and pid_alive(d.get("pid")):
+        write_json(DASH_RAISE, {"ts": time.time()})          # one dashboard: bring the open one forward
+        return
+    try:
+        import webview
+    except ImportError:
+        sys.exit("The dashboard needs pywebview: run ./install-macos.sh (it installs requirements-macos.txt)")
+
+    box = {}
+    dash = Dashboard(cfg, lambda: box.get("win") and box["win"].destroy())
+    win = webview.create_window("Jarvis", dash.url, fullscreen=True, background_color="#07090C",
+                                text_select=True, confirm_close=False)
+    box["win"] = win
+
+    def js(code):
+        # evaluate_js waits for the main thread, so never call it from there (the Cocoa callbacks run on it).
+        threading.Thread(target=lambda: _safe_js(win, code), daemon=True).start()
+
+    def set_active(active):
+        d = read_json(STATE / "dashboard.json", {})
+        if d.get("pid") == os.getpid() and d.get("active", True) != active:
+            d["active"] = active
+            write_json(STATE / "dashboard.json", d)
+        js(f"window.setAsleep && setAsleep({'false' if active else 'true'})")
+
+    def watch_focus():
+        """NSWindow key notifications: the only windows in this process are ours."""
+        try:
+            from Foundation import NSNotificationCenter, NSOperationQueue
+            nc, q = NSNotificationCenter.defaultCenter(), NSOperationQueue.mainQueue()
+            box["observers"] = [
+                nc.addObserverForName_object_queue_usingBlock_("NSWindowDidBecomeKeyNotification", None, q,
+                                                               lambda n: set_active(True)),
+                nc.addObserverForName_object_queue_usingBlock_("NSWindowDidResignKeyNotification", None, q,
+                                                               lambda n: set_active(False)),
+            ]
+        except Exception as e:                # no PyObjC Foundation: fall back to pywebview's own events
+            log("dashboard focus tracking (Cocoa) unavailable:", e)
+
+    def watch_raise():
+        seen = read_json(DASH_RAISE, {}).get("ts", 0)
+        while "closed" not in box:
+            time.sleep(0.5)
+            ts = read_json(DASH_RAISE, {}).get("ts", 0)
+            if ts != seen:
+                seen = ts
+                try:
+                    win.restore()
+                    win.show()
+                    from PyObjCTools import AppHelper
+                    from AppKit import NSApplication
+                    AppHelper.callAfter(lambda: NSApplication.sharedApplication().activateIgnoringOtherApps_(True))
+                except Exception as e:
+                    log("could not bring the dashboard forward:", e)
+                js("window.refresh && refresh()")
+
+    ev = win.events
+    ev.loaded += lambda *a: js("window.setAsleep && setAsleep(false)")
+    ev.minimized += lambda *a: set_active(False)
+    ev.restored += lambda *a: set_active(True)
+    ev.closed += lambda *a: box.update(closed=True)
+
+    def started():
+        try:
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(watch_focus)          # Cocoa observers belong on the main thread
+        except ImportError:
+            log("PyObjC missing: the dashboard can't follow focus (the orb may show while it is in front)")
+        watch_raise()
+    try:
+        webview.start(started)            # blocks until the window closes; `started` runs on a helper thread
+    finally:
+        box["closed"] = True
+        dash.stop()
+
+
+def _safe_js(win, code):
+    try:
+        win.evaluate_js(code)
+    except Exception as e:
+        log("dashboard script failed:", e)
+
+
 # ---------------------------------------------------------------- commands
 
 def close_day(cfg):
@@ -1064,7 +1103,7 @@ def close_day(cfg):
 def status_line(cfg):
     vs = voice_service()
     if not vs:
-        return "not running (systemctl --user start jarvis-voice)"
+        return f"not running ({OS.service_hint('voice')})"
     out = f"{vs.get('state')}, " + ("not listening" if mic_off() else "listening" if vs.get("mic") else "mic closed (screen locked)")
     if vs.get("jobs"):
         out += f", {vs['jobs']} background job(s)"
@@ -1096,7 +1135,7 @@ def main():
     elif cmd == "ask" and text:
         e = ask_agent(text, speak_reply=False)
         if e is None:
-            sys.exit("The voice service is not running: systemctl --user start jarvis-voice")
+            sys.exit("The voice service is not running: " + OS.service_hint("voice"))
         print(e.get("text") or e.get("error"))
     elif cmd == "mic" and text in ("on", "off"):
         set_mic(text == "off")
@@ -1113,7 +1152,11 @@ def main():
         voice = DATA / "voice/bin/python"
         os.execv(str(voice), [str(voice), str(Path(__file__).resolve().with_name("jarvis_voice.py")), "--wake-test"])
     elif cmd == "orb":
-        os.execv("/usr/bin/python3", ["/usr/bin/python3", str(Path(__file__).resolve().with_name("jarvis_orb.py"))])
+        # Linux: the system Python has GTK 3. macOS: the voice environment has PyObjC.
+        py = str(DATA / "voice/bin/python") if PL.IS_MAC else "/usr/bin/python3"
+        if PL.IS_MAC and not Path(py).exists():
+            py = sys.executable
+        os.execv(py, [py, str(Path(__file__).resolve().with_name("jarvis_orb.py"))])
     elif cmd == "shush":
         shush()
     elif cmd in ("mute", "unmute"):
