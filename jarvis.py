@@ -357,6 +357,44 @@ def set_approval_mode(mode):
     return mode
 
 
+# Claude plan usage (the same numbers as Claude Code's /usage), read with your Claude Code login.
+# Fetched in the background at most once a minute, so the dashboard never waits on the network.
+_usage = {"at": 0.0, "data": None, "busy": False}
+
+
+def _fetch_usage():
+    import urllib.request
+    try:
+        o = read_json(HOME / ".claude/.credentials.json", {}).get("claudeAiOauth") or {}
+        if not o.get("accessToken"):
+            return
+        req = urllib.request.Request("https://api.anthropic.com/api/oauth/usage", headers={
+            "Authorization": "Bearer " + o["accessToken"], "anthropic-beta": "oauth-2025-04-20", "User-Agent": "claude-code"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            d = json.loads(r.read())
+
+        def pick(w):
+            if not isinstance(w, dict) or w.get("utilization") is None:
+                return None
+            return {"pct": float(w.get("utilization_precise") or w["utilization"]), "resets": w.get("resets_at")}
+        _usage["data"] = {"plan": o.get("subscriptionType"), "session": pick(d.get("five_hour")),
+                          "week": pick(d.get("seven_day")), "week_opus": pick(d.get("seven_day_opus")),
+                          "week_sonnet": pick(d.get("seven_day_sonnet")), "ts": time.time()}
+    except Exception as e:
+        log("claude usage:", e)
+        if _usage["data"]:
+            _usage["data"]["stale"] = True
+    finally:
+        _usage["busy"] = False
+
+
+def claude_usage():
+    if time.time() - _usage["at"] > 60 and not _usage["busy"]:
+        _usage["at"], _usage["busy"] = time.time(), True
+        threading.Thread(target=_fetch_usage, daemon=True).start()
+    return _usage["data"]
+
+
 def pending_approvals():
     """Actions waiting for your OK, oldest first. Empty if the voice service is not running."""
     if not voice_service():
@@ -679,7 +717,7 @@ class Dashboard:
                 "board": board(), "timers": timers()[:8], "assistant": a["assistant_name"],
                 "wake": wake_phrase(self.cfg), "connectors": read_json(STATE / "connectors.json", []),
                 "approvals": pending_approvals(), "approval_mode": approval_mode(self.cfg),
-                "approval_modes": APPROVAL_MODES}
+                "approval_modes": APPROVAL_MODES, "claude_usage": claude_usage()}
 
     def briefing(self, fresh=False):
         a = self.cfg["assistant"]

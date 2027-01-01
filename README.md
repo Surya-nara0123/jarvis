@@ -199,6 +199,7 @@ After it answers, it keeps listening for `follow_up_seconds` (six by default), s
 - **Left:** the clock, a greeting, your to-dos, timers and quick links.
 - **Centre:** the board, where the assistant puts cards. Switch layouts with the buttons or keys: **grid**, **focus** (one card large) and **ambient** (calm, clock and live cards only).
 - **Right:** the assistant's status (the animated eye), the conversation, an Ask box, quick actions (stop talking, quiet for thirty minutes, voice on or off, lock, end day) and the **Approvals** mode switch.
+- **Claude usage:** a live panel with your plan's five-hour session and weekly usage, with reset countdowns. It's read with your Claude Code login, the same numbers as `/usage`, and refreshes once a minute in the background.
 - **Approval prompts** appear at the top with **Allow**, **Always allow** and **Deny** buttons.
 
 Keys: `/` talk · `N` new to-do · `M` voice on/off · `F` calm layout · `Esc` close.

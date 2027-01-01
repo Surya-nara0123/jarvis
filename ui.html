@@ -59,6 +59,14 @@ header { display: flex; justify-content: space-between; align-items: flex-end; g
 .seg button { background: none; border: 0; padding: 5px 14px; border-radius: 999px; color: var(--muted); cursor: pointer; font-size: .85em; }
 .seg button.on { background: var(--surface-hi); color: var(--text); }
 .modes { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* Claude plan usage */
+.usage { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px 10px; font-size: .82em; color: var(--muted); }
+.usage .u-h { grid-column: 1 / -1; letter-spacing: .08em; text-transform: uppercase; font-size: .95em; display: flex; gap: 8px; }
+.usage .u-h i { font-style: normal; text-transform: none; letter-spacing: 0; color: var(--faint); margin-left: auto; }
+.usage .u-bar { height: 6px; border-radius: 6px; background: var(--surface-hi); overflow: hidden; }
+.usage .u-bar b { display: block; height: 100%; border-radius: 6px; background: var(--ok); }
+.usage .u-bar b.mid { background: var(--warn); } .usage .u-bar b.hi { background: var(--bad); }
+.usage .u-v { font-variant-numeric: tabular-nums; color: var(--soft); text-align: right; white-space: nowrap; }
 .modes-l { color: var(--muted); font-size: .8em; letter-spacing: .08em; text-transform: uppercase; }
 #modeSeg button[data-m="bypass"].on { color: var(--bad); }
 .pills { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
@@ -336,6 +344,7 @@ kbd { font: inherit; font-size: .92em; border: 1px solid var(--line); border-rad
     <div class="chat" id="chat"></div>
     <input class="field" id="askInput" placeholder="Ask Jarvis anything, or give it a job…" autocomplete="off">
     <div class="quick" id="actions"></div>
+    <div class="usage" id="usage"></div>
     <div class="modes"><span class="modes-l">Approvals</span><div class="seg" id="modeSeg">
       <button data-m="manual">Manual</button><button data-m="accept_edits">Accept edits</button><button data-m="auto">Auto</button><button data-m="bypass">Permissionless</button>
     </div></div>
@@ -608,6 +617,19 @@ function renderMeta(s) {
   $("meta").replaceChildren(...bits.map((b) => el("span", {}, b)));
   $("links").replaceChildren(...s.links.map((l) => el("a", { href: l.url, target: "_blank" }, l.name || l.url)));
 }
+function renderUsage(s) {
+  const u = s.claude_usage, box = $("usage");
+  if (!u) { box.style.display = "none"; return; }
+  box.style.display = "";
+  const row = (label, w) => {
+    if (!w) return [];
+    const p = Math.max(0, Math.min(100, w.pct)), t = w.resets ? Date.parse(w.resets) / 1000 : 0;
+    return [el("span", {}, label), el("div", { class: "u-bar" }, el("b", { class: p >= 85 ? "hi" : p >= 60 ? "mid" : "", style: `width:${p}%` })),
+            el("span", { class: "u-v" }, `${Math.round(p)}%`, t ? el("span", { style: "color:var(--faint)" }, " · resets ", el("span", { "data-until": String(t) }, dur(t - Date.now() / 1000))) : "")];
+  };
+  box.replaceChildren(el("div", { class: "u-h" }, "Claude usage", el("i", {}, (u.plan ? u.plan[0].toUpperCase() + u.plan.slice(1) + " plan" : "") + (u.stale ? " · offline" : ""))),
+    ...row("Session", u.session), ...row("Week", u.week), ...row("Opus week", u.week_opus), ...row("Sonnet week", u.week_sonnet));
+}
 function renderModes(s) {
   const m = s.approval_mode, d = s.approval_modes || {};
   document.querySelectorAll("#modeSeg button").forEach((b) => { b.classList.toggle("on", b.dataset.m === m); b.title = d[b.dataset.m] || ""; });
@@ -725,7 +747,7 @@ async function refresh() {
     if (j === lastJson) return;
     lastJson = j;
     $("hello").replaceChildren(s.greeting + ", ", el("b", {}, s.name));
-    renderMeta(s); renderBoard(s); renderChat(s); renderActions(s); renderModes(s);
+    renderMeta(s); renderBoard(s); renderChat(s); renderActions(s); renderModes(s); renderUsage(s);
     $("askInput").disabled = !(s.ask || s.voice.service);
     $("askInput").placeholder = s.voice.service ? `Ask ${s.assistant} anything, or give it a job…` : s.ask ? `Ask ${s.assistant} anything…` : `Start jarvis-voice to talk to ${s.assistant}`;
     document.title = s.assistant;
