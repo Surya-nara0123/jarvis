@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<style>
+:root {
+  --bg: #06080b;
+  --surface: rgba(255,255,255,.035);
+  --surface-hi: rgba(255,255,255,.065);
+  --line: rgba(255,255,255,.075);
+  --line-hi: rgba(255,255,255,.14);
+  --text: #e9eef3;
+  --soft: #c9d3dc;
+  --muted: #8693a0;
+  --faint: #4f5a66;
+  --accent: #62e3ff;
+  --accent-dim: rgba(98,227,255,.13);
+  --ok: #7fe0a9;
+  --warn: #ffbf73;
+  --bad: #ff7272;
+  --violet: #b59cff;
+  --radius: 20px;
+  --font: "Inter", "Cantarell", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  background-image:
+    radial-gradient(1100px 700px at 75% -15%, rgba(98,227,255,.075), transparent 60%),
+    radial-gradient(900px 700px at -10% 115%, rgba(181,156,255,.05), transparent 60%);
+  color: var(--text);
+  font: 400 clamp(13px, .9vw, 17px)/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+button { font: inherit; color: inherit; }
+.app {
+  height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 24vw, 440px);
+  opacity: 0; transition: opacity .6s ease;
+}
+.app.ready { opacity: 1; }
+
+/* ---------------------------------------------------------------- left: header and board */
+.left { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: clamp(22px, 3.6vh, 52px) clamp(22px, 3vw, 60px) 24px; gap: clamp(18px, 2.6vh, 34px); }
+header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
+.clock { font-size: clamp(54px, 6.4vw, 124px); font-weight: 200; letter-spacing: -.045em; line-height: .9; font-variant-numeric: tabular-nums; transition: font-size .6s ease; }
+.clock .sec { font-size: .28em; color: var(--faint); letter-spacing: 0; margin-left: .25em; font-weight: 300; }
+.date { color: var(--muted); margin-top: 12px; }
+.hello { font-size: clamp(20px, 1.7vw, 32px); font-weight: 300; margin-top: 4px; }
+.hello b { font-weight: 500; }
+.hright { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+.meta { color: var(--faint); font-size: .82em; display: flex; gap: 14px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); }
+.seg button { background: none; border: 0; padding: 5px 14px; border-radius: 999px; color: var(--muted); cursor: pointer; font-size: .85em; }
+.seg button.on { background: var(--surface-hi); color: var(--text); }
+.modes { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.modes-l { color: var(--muted); font-size: .8em; letter-spacing: .08em; text-transform: uppercase; }
+#modeSeg button[data-m="bypass"].on { color: var(--bad); }
+.pills { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.pills a { color: var(--soft); text-decoration: none; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); font-size: .85em; }
+.pills a:hover { border-color: rgba(98,227,255,.5); background: var(--accent-dim); }
+
+.board { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+         grid-auto-flow: row dense; align-content: start; align-items: start; gap: clamp(14px, 1.3vw, 24px); padding: 2px 4px 8px 2px;
+         scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+
+/* ---------------------------------------------------------------- cards */
+.card { grid-column: span 4; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+        padding: clamp(16px, 1.3vw, 24px); display: flex; flex-direction: column; gap: 12px; min-width: 0; position: relative;
+        animation: rise .45s ease both; --c: var(--accent); }
+.card.size-s { grid-column: span 3; } .card.size-m { grid-column: span 4; }
+.card.size-l { grid-column: span 6; } .card.size-xl { grid-column: span 12; }
+.card.accent-green { --c: var(--ok); } .card.accent-amber { --c: var(--warn); } .card.accent-red { --c: var(--bad); }
+.card.accent-violet { --c: var(--violet); } .card.accent-neutral { --c: var(--muted); }
+.card[class*="accent-"]::before { content: ""; position: absolute; left: 22px; right: 22px; top: -1px; height: 2px; border-radius: 2px;
+        background: linear-gradient(90deg, transparent, var(--c), transparent); opacity: .7; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px) scale(.99); } }
+.card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.card-title { font-size: 1.02em; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
+.chip { font-size: .72em; letter-spacing: .08em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px;
+        border: 1px solid var(--line); color: var(--muted); display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.chip.running { color: var(--accent); border-color: rgba(98,227,255,.35); }
+.chip.done { color: var(--ok); border-color: rgba(127,224,169,.35); }
+.chip.failed, .chip.interrupted { color: var(--bad); border-color: rgba(255,114,114,.35); }
+.chip.cancelled { color: var(--muted); }
+.spin { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: spin .9s linear infinite; }
+.tools { display: flex; gap: 2px; opacity: 0; transition: opacity .15s; flex: none; }
+.card:hover .tools, .card:focus-within .tools { opacity: 1; }
+.tbtn { background: none; border: 0; color: var(--faint); cursor: pointer; padding: 2px 7px; border-radius: 7px; font-size: .85em; }
+.tbtn:hover { color: var(--text); background: var(--surface-hi); }
+.card.pinned .tools .pin { color: var(--accent); }
+.activity { color: var(--accent); font-size: .85em; display: flex; gap: 10px; align-items: center; min-height: 1.3em; }
+.activity .el { color: var(--faint); font-variant-numeric: tabular-nums; margin-left: auto; }
+.card-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+/* focus and ambient layouts */
+.app[data-layout="focus"] .card:not(.focused) { grid-column: span 4; }
+.app[data-layout="focus"] .card.focused { grid-column: span 8; grid-row: span 3; order: -1; }
+.app[data-layout="focus"] .card.focused .card-body { font-size: 1.08em; }
+.app[data-layout="ambient"] .card:not(.live) { display: none; }
+.app[data-layout="ambient"] .clock { font-size: clamp(90px, 12vw, 230px); }
+.app[data-layout="ambient"] .board { align-content: end; }
+
+/* components */
+.c-heading { font-size: 1.08em; font-weight: 600; margin: 4px 0 -4px; color: var(--soft); }
+.c-text { white-space: pre-wrap; color: var(--soft); line-height: 1.6; user-select: text; word-break: break-word; }
+.c-stats { display: flex; flex-wrap: wrap; gap: 10px; }
+.c-stat { flex: 1 1 110px; background: rgba(0,0,0,.22); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; min-width: 0; }
+.c-stat .l { color: var(--muted); font-size: .78em; letter-spacing: .06em; text-transform: uppercase; }
+.c-stat .v { font-size: 1.7em; font-weight: 300; letter-spacing: -.02em; line-height: 1.2; margin-top: 2px; color: var(--text); }
+.c-stat .s { color: var(--faint); font-size: .82em; }
+.c-list { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 8px; color: var(--soft); }
+.c-list.plain { list-style: none; padding: 0; }
+.c-list.plain li { position: relative; padding-left: 18px; }
+.c-list.plain li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 6px; height: 6px; border-radius: 50%; background: var(--c); opacity: .7; }
+.c-list li.done { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+.c-list small { display: block; color: var(--faint); font-size: .85em; text-decoration: none; }
+.c-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+table.c-table { border-collapse: collapse; width: 100%; font-size: .92em; user-select: text; }
+.c-table th { text-align: left; color: var(--muted); font-weight: 500; font-size: .85em; letter-spacing: .04em; padding: 9px 12px; background: rgba(0,0,0,.2); white-space: nowrap; }
+.c-table td { padding: 9px 12px; border-top: 1px solid var(--line); color: var(--soft); vertical-align: top; }
+.c-progress .bar { height: 8px; border-radius: 99px; background: rgba(255,255,255,.06); overflow: hidden; }
+.c-progress .fill { height: 100%; background: var(--c); border-radius: 99px; transition: width .6s ease; }
+.c-progress .lbl { display: flex; justify-content: space-between; color: var(--muted); font-size: .85em; margin-bottom: 6px; }
+.c-steps { display: flex; flex-direction: column; gap: 2px; }
+.c-step { display: flex; align-items: center; gap: 12px; padding: 5px 0; color: var(--muted); }
+.c-step .dot { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none; position: relative; }
+.c-step.done { color: var(--soft); }
+.c-step.done .dot { background: var(--ok); border-color: var(--ok); }
+.c-step.done .dot::after { content: ""; position: absolute; left: 5.5px; top: 2px; width: 4px; height: 8px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.c-step.active { color: var(--text); }
+.c-step.active .dot { border-color: var(--c); animation: pulse 1.6s ease-in-out infinite; }
+.c-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.c-links a { color: var(--text); text-decoration: none; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); background: rgba(0,0,0,.18); font-size: .9em; }
+.c-links a:hover { border-color: var(--c); background: var(--accent-dim); }
+.c-image { margin: 0; }
+.c-image img { width: 100%; max-height: 420px; object-fit: cover; border-radius: 14px; display: block; background: var(--surface); }
+.c-image figcaption { color: var(--faint); font-size: .82em; margin-top: 6px; }
+.c-chart svg { width: 100%; height: auto; max-height: 190px; display: block; overflow: visible; }
+.c-chart .ax { fill: var(--faint); font-size: 10px; }
+.c-countdown { text-align: center; padding: 6px 0; }
+.c-countdown .t { font-size: 2.8em; font-weight: 200; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--c); }
+.c-countdown .l { color: var(--muted); }
+iframe.c-html { width: 100%; border: 0; border-radius: 12px; background: transparent; display: block; }
+
+/* system widgets */
+.sys .card-title { color: var(--muted); font-size: .78em; letter-spacing: .14em; text-transform: uppercase; font-weight: 600; }
+input.field { width: 100%; background: rgba(0,0,0,.25); border: 1px solid var(--line); color: var(--text); font: inherit;
+              padding: 11px 14px; border-radius: 12px; outline: none; transition: border-color .2s, background .2s; user-select: text; }
+input.field::placeholder { color: var(--faint); }
+input.field:focus { border-color: rgba(98,227,255,.45); background: rgba(0,0,0,.35); }
+ul.todo { list-style: none; margin: 0; padding: 0; }
+ul.todo li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 4px; border-radius: 8px; color: var(--soft); }
+ul.todo li:hover { background: var(--surface-hi); }
+.check { flex: none; width: 17px; height: 17px; margin-top: 2px; border-radius: 50%; border: 1.5px solid var(--faint); background: none; cursor: pointer; padding: 0; }
+.check:hover { border-color: var(--ok); background: rgba(127,224,169,.15); }
+.more { color: var(--faint); font-size: .85em; padding: 4px; }
+.rem { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.rem .t { font-variant-numeric: tabular-nums; color: var(--warn); min-width: 4.4em; }
+.rem .x { margin-left: auto; }
+.conn { display: flex; align-items: center; gap: 10px; padding: 5px 0; color: var(--soft); }
+.conn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.conn.connected .dot { background: var(--ok); box-shadow: 0 0 8px rgba(127,224,169,.6); }
+.conn.needs-auth .dot { background: var(--warn); }
+.conn.failed .dot { background: var(--bad); }
+.conn .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn .st { color: var(--faint); font-size: .82em; }
+.addconn { color: var(--accent); font-size: .85em; text-decoration: none; margin-top: 4px; }
+.addconn:hover { text-decoration: underline; }
+.welcome { grid-column: span 8; }
+.welcome h2 { margin: 0; font-weight: 300; font-size: 1.6em; }
+.welcome p { color: var(--muted); margin: 0; }
+.sugs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.sugs button { background: rgba(0,0,0,.2); border: 1px solid var(--line); color: var(--soft); padding: 9px 14px; border-radius: 12px; cursor: pointer; text-align: left; }
+.sugs button:hover { border-color: rgba(98,227,255,.45); background: var(--accent-dim); }
+
+/* ---------------------------------------------------------------- right rail: Jarvis */
+.rail { border-left: 1px solid var(--line); background: rgba(255,255,255,.015); display: flex; flex-direction: column; min-height: 0;
+        padding: clamp(22px, 3.6vh, 48px) clamp(18px, 1.4vw, 28px) 18px; gap: 16px; }
+.jarvis-head { display: flex; align-items: center; gap: 16px; }
+.eye { width: 74px; height: 74px; flex: none; }
+.eye svg { width: 100%; height: 100%; overflow: visible; }
+.eye .ring { fill: none; stroke: var(--c, var(--accent)); stroke-width: 1.5; opacity: .35; }
+.eye .arc  { fill: none; stroke: var(--c, var(--accent)); stroke-width: 2.5; stroke-linecap: round; transform-origin: 50% 50%; animation: spin 6s linear infinite; }
+.eye .core { fill: var(--c, var(--accent)); transform-origin: 50% 50%; animation: breathe 3.2s ease-in-out infinite; }
+.eye .halo { fill: var(--c, var(--accent)); opacity: .12; transform-origin: 50% 50%; animation: halo 3.2s ease-in-out infinite; }
+.eye[data-state="watch"] .arc { animation-duration: 2.2s; }
+.eye[data-state="night"], .eye[data-state="paused"] { --c: var(--muted); }
+.eye[data-state="night"] .arc, .eye[data-state="paused"] .arc { animation: none; opacity: .3; }
+.eye[data-state="offline"] { --c: var(--bad); }
+.eye[data-state="offline"] .arc { animation: none; }
+.eye[data-state="present"] { --c: var(--ok); }
+.eye.speaking, .eye.listening, .eye.thinking { --c: var(--accent); }
+.eye.speaking .core { animation: talk .5s ease-in-out infinite; }
+.eye.speaking .halo { animation: talkhalo .5s ease-in-out infinite; }
+.eye.listening .halo { animation: halo 1.1s ease-in-out infinite; }
+.eye.thinking .arc { animation-duration: .9s; }
+/* Low CPU: the eye only animates while the assistant is listening, thinking or speaking; when idle it rests still
+   (any endless CSS animation makes WebKit and GTK redraw the whole window 60 times a second). */
+.eye:not(.speaking):not(.listening):not(.thinking) .arc,
+.eye:not(.speaking):not(.listening):not(.thinking) .core,
+.eye:not(.speaking):not(.listening):not(.thinking) .halo { animation: none; }
+.eye:not(.speaking):not(.listening):not(.thinking) .arc { transform: rotate(-30deg); }
+/* And nothing moves while the dashboard is not the window in front. */
+body.asleep *, body.asleep *::before, body.asleep *::after { animation-play-state: paused !important; transition: none !important; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes breathe { 50% { transform: scale(.82); } }
+@keyframes halo { 50% { transform: scale(1.25); opacity: .04; } }
+@keyframes talk { 50% { transform: scale(1.3); } }
+@keyframes talkhalo { 50% { transform: scale(1.6); opacity: .22; } }
+@keyframes pulse { 50% { opacity: .45; } }
+.who-label { font-size: 1.1em; font-weight: 500; }
+.detail { color: var(--muted); font-size: .88em; }
+.vline { color: var(--accent); font-size: .86em; margin-top: 2px; min-height: 1.2em; }
+.vline.off { color: var(--faint); }
+.jobsline { color: var(--faint); font-size: .82em; }
+
+.chat { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px;
+        scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.chat .spacer { flex: 1; }
+.msg { max-width: 92%; padding: 10px 14px; border-radius: 16px; line-height: 1.5; user-select: text; word-break: break-word; white-space: pre-wrap; }
+.msg.user { align-self: flex-end; background: var(--surface-hi); color: var(--soft); border-bottom-right-radius: 6px; }
+.msg.jarvis { align-self: flex-start; background: var(--accent-dim); color: var(--text); border-bottom-left-radius: 6px; border: 1px solid rgba(98,227,255,.12); }
+.msg.job { background: rgba(127,224,169,.08); border-color: rgba(127,224,169,.18); }
+.msg .tag { display: block; font-size: .72em; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); margin-bottom: 2px; }
+.msg.err { color: var(--warn); }
+.typing { display: inline-flex; gap: 4px; padding: 4px 0; }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: .4; animation: blink 1.2s infinite; }
+.typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 50% { opacity: 1; } }
+.empty-chat { color: var(--faint); font-size: .9em; text-align: center; margin: auto 0; }
+
+.quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.btn { font-size: .85em; background: var(--surface); border: 1px solid var(--line); padding: 7px 12px; border-radius: 10px; cursor: pointer; transition: background .15s, border-color .15s; }
+.btn:hover { background: var(--surface-hi); border-color: var(--line-hi); }
+.btn.primary { border-color: rgba(98,227,255,.35); background: var(--accent-dim); }
+.btn.danger:hover { border-color: rgba(255,114,114,.5); background: rgba(255,114,114,.1); }
+.btn.off { color: var(--faint); }
+.keys { color: var(--faint); font-size: .78em; display: flex; gap: 12px; flex-wrap: wrap; }
+kbd { font: inherit; font-size: .92em; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; color: var(--muted); }
+
+.overlay { position: fixed; inset: 0; background: rgba(4,6,8,.88); backdrop-filter: blur(10px); display: none;
+           align-items: center; justify-content: center; flex-direction: column; gap: 18px; text-align: center; z-index: 5; }
+.overlay.on { display: flex; }
+.overlay .big { font-size: clamp(28px, 2.6vw, 48px); font-weight: 300; }
+.overlay .num { font-size: clamp(80px, 9vw, 160px); font-weight: 200; font-variant-numeric: tabular-nums; color: var(--accent); line-height: 1; }
+.overlay .sum { color: var(--muted); max-width: 640px; }
+.toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 20px); opacity: 0; background: #151a20; z-index: 6;
+         border: 1px solid var(--line); padding: 10px 18px; border-radius: 12px; transition: all .25s; pointer-events: none; }
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* approval prompt: an action waiting for your OK */
+.approval { position: fixed; top: clamp(16px, 2.4vh, 32px); left: 50%; transform: translate(-50%, -12px); z-index: 4;
+            width: min(640px, calc(100vw - 40px)); background: rgba(14,18,24,.96); border: 1px solid rgba(255,191,115,.35);
+            border-radius: var(--radius); padding: 18px 20px 16px; box-shadow: 0 24px 80px rgba(0,0,0,.55), 0 0 0 1px rgba(255,191,115,.06) inset;
+            display: none; flex-direction: column; gap: 12px; opacity: 0; transition: opacity .25s ease, transform .25s ease; }
+.approval.on { display: flex; }
+.approval.show { opacity: 1; transform: translate(-50%, 0); }
+.approval::before { content: ""; position: absolute; left: 22px; right: 22px; top: -1px; height: 2px; border-radius: 2px;
+                    background: linear-gradient(90deg, transparent, var(--warn), transparent); opacity: .8; }
+.approval .ap-top { display: flex; align-items: center; gap: 10px; color: var(--warn); font-size: .78em; letter-spacing: .12em; text-transform: uppercase; font-weight: 600; }
+.approval .ap-top .ap-who { margin-left: auto; color: var(--muted); letter-spacing: .04em; text-transform: none; font-weight: 500; }
+.approval .ap-sum { font-size: 1.25em; font-weight: 500; line-height: 1.35; color: var(--text); word-break: break-word; }
+.approval details { color: var(--muted); font-size: .88em; }
+.approval summary { cursor: pointer; color: var(--muted); width: max-content; }
+.approval summary:hover { color: var(--soft); }
+.approval pre { margin: 8px 0 0; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; user-select: text;
+                background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; color: var(--soft);
+                font: .92em/1.5 ui-monospace, "JetBrains Mono", monospace; scrollbar-width: thin; }
+.approval .ap-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.approval .ap-row .btn { padding: 9px 16px; font-size: .92em; }
+.approval .btn.allow { border-color: rgba(127,224,169,.45); background: rgba(127,224,169,.12); color: var(--ok); }
+.approval .btn.allow:hover { background: rgba(127,224,169,.2); }
+.approval .btn.deny { border-color: rgba(255,114,114,.35); color: var(--bad); }
+.approval .btn.deny:hover { background: rgba(255,114,114,.12); }
+.approval .ap-left { margin-left: auto; color: var(--faint); font-size: .82em; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 1500px) {
+  .card.size-s { grid-column: span 4; } .card.size-m { grid-column: span 6; } .card.size-l { grid-column: span 12; }
+  .welcome { grid-column: span 12; }
+  .app[data-layout="focus"] .card.focused { grid-column: span 12; grid-row: auto; }
+  .app[data-layout="focus"] .card:not(.focused) { grid-column: span 6; }
+}
+@media (max-width: 1000px) {
+  body { overflow: auto; }
+  .app { grid-template-columns: 1fr; height: auto; }
+  .board { overflow: visible; }
+  .card, .card.size-s, .card.size-m, .card.size-l, .welcome { grid-column: span 12 !important; }
+  .rail { border-left: 0; border-top: 1px solid var(--line); min-height: 70vh; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app" id="app" data-layout="grid">
+  <section class="left">
+    <header>
+      <div>
+        <div class="clock" id="clock">--:--</div>
+        <div class="date" id="date"></div>
+        <div class="hello" id="hello"></div>
+        <nav class="pills" id="links"></nav>
+      </div>
+      <div class="hright">
+        <div class="seg" id="layoutSeg">
+          <button data-mode="grid">Grid</button><button data-mode="focus">Focus</button><button data-mode="ambient">Calm</button>
+        </div>
+        <div class="meta" id="meta"></div>
+      </div>
+    </header>
+    <main class="board" id="board"></main>
+  </section>
+
+  <aside class="rail">
+    <div class="jarvis-head">
+      <div class="eye" id="eye" data-state="watch" aria-hidden="true">
+        <svg viewBox="0 0 88 88">
+          <circle class="halo" cx="44" cy="44" r="22"/>
+          <circle class="ring" cx="44" cy="44" r="40"/>
+          <circle class="arc" cx="44" cy="44" r="40" stroke-dasharray="48 204"/>
+          <circle class="core" cx="44" cy="44" r="9"/>
+        </svg>
+      </div>
+      <div>
+        <div class="who-label" id="pLabel">Connecting…</div>
+        <div class="detail" id="pDetail"></div>
+        <div class="vline" id="vLine"></div>
+        <div class="jobsline" id="jobsLine"></div>
+      </div>
+    </div>
+    <div class="chat" id="chat"></div>
+    <input class="field" id="askInput" placeholder="Ask Jarvis anything, or give it a job…" autocomplete="off">
+    <div class="quick" id="actions"></div>
+    <div class="modes"><span class="modes-l">Approvals</span><div class="seg" id="modeSeg">
+      <button data-m="manual">Manual</button><button data-m="accept_edits">Accept edits</button><button data-m="auto">Auto</button><button data-m="bypass">Permissionless</button>
+    </div></div>
+    <div class="keys"><span><kbd>/</kbd> talk</span><span><kbd>N</kbd> to-do</span><span><kbd>M</kbd> voice</span><span><kbd>F</kbd> calm</span><span><kbd>Esc</kbd> close</span></div>
+  </aside>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="big" id="ovTitle">Closing the day</div>
+  <div class="num" id="ovNum"></div>
+  <div class="sum" id="ovSum"></div>
+  <button class="btn" id="ovCancel">Cancel</button>
+</div>
+<div class="approval" id="approval" role="alertdialog" aria-live="assertive"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const base = location.pathname.replace(/[^/]*$/, "");
+let S = null, lastJson = "";
+const cardEls = new Map();            // card id -> { sig, el }: rebuild a card only when it changes
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(base + "api/" + path, opts);
+  return r.json();
+}
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), 2600);
+}
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
+  return e;
+}
+function svgEl(tag, attrs = {}, title) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (title) { const t = document.createElementNS("http://www.w3.org/2000/svg", "title"); t.textContent = title; e.append(t); }
+  return e;
+}
+function rich(text) {
+  return String(text ?? "").replace(/^#+\s*/gm, "").split(/(\*\*[^*\n]+\*\*)/).map((p) =>
+    /^\*\*[^*\n]+\*\*$/.test(p) ? el("b", {}, p.slice(2, -2)) : document.createTextNode(p));
+}
+const hm = (epoch) => new Date(epoch * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+function dur(s) {
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
+}
+function ago(epoch) {
+  const s = Math.max(0, Math.round(Date.now() / 1000 - epoch));
+  return s < 60 ? s + " s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago";
+}
+
+/* ---------------------------------------------------------------- things that tick */
+function tick() {
+  const d = new Date();
+  $("clock").replaceChildren(d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }),
+    el("span", { class: "sec" }, String(d.getSeconds()).padStart(2, "0")));
+  $("date").textContent = d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const now = Date.now() / 1000;
+  document.querySelectorAll("[data-since]").forEach((e) => { e.textContent = dur(now - +e.dataset.since); });
+  document.querySelectorAll("[data-until]").forEach((e) => { const left = +e.dataset.until - now; e.textContent = left > 0 ? dur(left) : "Done"; });
+}
+// Tick once a second while in front; every 15 s when the dashboard is hidden or in the background.
+let asleep = false, tickTimer = 0;
+function schedTick() { clearTimeout(tickTimer); tickTimer = setTimeout(() => { tick(); schedTick(); }, asleep ? 15000 : 1000 - Date.now() % 1000 + 5); }
+tick(); schedTick();
+
+/* ---------------------------------------------------------------- components Claude can use */
+function comp(c) {
+  switch (c.type) {
+    case "heading": return el("div", { class: "c-heading" }, c.text);
+    case "text": return el("div", { class: "c-text" }, rich(c.text));
+    case "stat": return el("div", { class: "c-stat" }, el("div", { class: "l" }, c.label), el("div", { class: "v" }, c.value), c.sub ? el("div", { class: "s" }, c.sub) : null);
+    case "list": return el(c.ordered ? "ol" : "ul", { class: "c-list" + (c.ordered ? "" : " plain") },
+      c.items.map((i) => el("li", { class: i.done ? "done" : null }, i.text, i.sub ? el("small", {}, i.sub) : null)));
+    case "table": return el("div", { class: "c-table-wrap" }, el("table", { class: "c-table" },
+      c.columns.length ? el("thead", {}, el("tr", {}, c.columns.map((h) => el("th", {}, h)))) : null,
+      el("tbody", {}, c.rows.map((r) => el("tr", {}, r.map((v) => el("td", {}, rich(v))))))));
+    case "progress": return el("div", { class: "c-progress" },
+      el("div", { class: "lbl" }, el("span", {}, c.label || ""), el("span", {}, Math.round(c.value) + "%")),
+      el("div", { class: "bar" }, el("div", { class: "fill", style: `width:${c.value}%` })));
+    case "steps": return el("div", { class: "c-steps" }, c.items.map((i) => el("div", { class: "c-step " + i.state }, el("span", { class: "dot" }), i.text)));
+    case "links": return el("div", { class: "c-links" }, c.items.map((i) => el("a", { href: i.url, target: "_blank", rel: "noreferrer" }, i.label)));
+    case "image": return el("figure", { class: "c-image" }, el("img", { src: c.url, loading: "lazy", referrerpolicy: "no-referrer", alt: c.caption || "" }), c.caption ? el("figcaption", {}, c.caption) : null);
+    case "chart": return chart(c);
+    case "countdown": return el("div", { class: "c-countdown" }, el("div", { class: "t", "data-until": c.until }), c.label ? el("div", { class: "l" }, c.label) : null);
+    case "html": {
+      // Sandboxed: own origin, no access to this page or its API, no network.
+      const doc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:">` +
+        `<style>html,body{margin:0;background:transparent;color:#e9eef3;font:14px/1.5 Inter,Cantarell,system-ui,sans-serif;color-scheme:dark}a{color:#62e3ff}</style>` + c.html;
+      return el("iframe", { class: "c-html", sandbox: "allow-scripts", srcdoc: doc, style: `height:${c.height}px` });
+    }
+  }
+  return null;
+}
+function chart(c) {
+  const W = 320, H = 130, pad = 14, n = c.values.length;
+  if (!n) return null;
+  const lo = Math.min(...c.values), hi = Math.max(...c.values);
+  // Bars start at zero; a line uses the data's own range, so small changes stay visible.
+  const max = c.kind === "bar" ? Math.max(hi, 0) : hi + (hi - lo) * .15, min = c.kind === "bar" ? Math.min(lo, 0) : lo - (hi - lo) * .15, span = max - min || 1;
+  const y = (v) => H - pad - (v - min) / span * (H - pad * 2);
+  const x = (i) => c.kind === "bar" ? (i + .5) * W / n : (n < 2 ? W / 2 : i / (n - 1) * (W - 8) + 4);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H + 16}` });
+  if (c.kind === "bar") svg.append(svgEl("line", { x1: 0, x2: W, y1: y(0), y2: y(0), stroke: "rgba(255,255,255,.08)" }));
+  if (c.kind === "bar") {
+    const bw = W / n;
+    c.values.forEach((v, i) => svg.append(svgEl("rect", { x: i * bw + bw * .2, width: bw * .6, y: Math.min(y(v), y(0)), height: Math.max(1, Math.abs(y(v) - y(0))), rx: 3, fill: "var(--c)", opacity: .85 }, `${c.labels[i] || ""} ${v}${c.unit}`)));
+  } else {
+    svg.append(svgEl("polyline", { points: c.values.map((v, i) => `${x(i)},${y(v)}`).join(" "), fill: "none", stroke: "var(--c)", "stroke-width": 2, "stroke-linejoin": "round" }));
+    c.values.forEach((v, i) => svg.append(svgEl("circle", { cx: x(i), cy: y(v), r: 2.6, fill: "var(--c)" }, `${c.labels[i] || ""} ${v}${c.unit}`)));
+  }
+  const step = Math.ceil(n / 8);
+  c.labels.forEach((l, i) => { if (i % step) return; const t = svgEl("text", { x: x(i), y: H + 12, "text-anchor": "middle", class: "ax" }); t.textContent = l; svg.append(t); });
+  const mx = svgEl("text", { x: 0, y: 9, class: "ax" }); mx.textContent = `${hi}${c.unit}`; svg.append(mx);
+  return el("div", { class: "c-chart" }, svg);
+}
+function body(components) {
+  const out = []; let stats = null;
+  for (const c of components || []) {
+    if (c.type === "stat") { if (!stats) { stats = el("div", { class: "c-stats" }); out.push(stats); } stats.append(comp(c)); continue; }
+    stats = null;
+    const e = comp(c); if (e) out.push(e);
+  }
+  return el("div", { class: "card-body" }, out);
+}
+
+/* ---------------------------------------------------------------- cards */
+function cardAction(id, op) { api("card", { id, op }).then(() => { lastJson = ""; refresh(); }); }
+const STATUS = { running: "Working", done: "Done", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted" };
+const JOB_ACCENT = { running: "blue", done: "green", failed: "red", interrupted: "red" };
+function buildCard(c, focused) {
+  const job = c.job, st = job && job.status;
+  const accent = c.accent || (job ? JOB_ACCENT[st] || "neutral" : null);
+  const cls = ["card", "size-" + (c.size || "m"), accent ? "accent-" + accent : "", c.pinned ? "pinned" : "", focused ? "focused" : "",
+               (c.pinned || st === "running" || focused) ? "live" : ""].filter(Boolean).join(" ");
+  const chip = job ? el("span", { class: "chip " + st }, st === "running" ? el("span", { class: "spin" }) : null, STATUS[st] || st) : null;
+  const tools = el("div", { class: "tools" },
+    el("button", { class: "tbtn pin", title: c.pinned ? "Unpin" : "Keep on screen", onclick: () => cardAction(c.id, "pin") }, c.pinned ? "Pinned" : "Pin"),
+    el("button", { class: "tbtn", title: focused ? "Back to grid" : "Make this big", onclick: () => cardAction(c.id, focused ? "unfocus" : "focus") }, focused ? "Shrink" : "Focus"),
+    st === "running" ? el("button", { class: "tbtn", title: "Stop this job", onclick: () => cardAction(c.id, "cancel") }, "Stop")
+                     : el("button", { class: "tbtn", title: "Dismiss", onclick: () => cardAction(c.id, "dismiss") }, "×"));
+  let activity = null;
+  if (st === "running") activity = el("div", { class: "activity" }, el("span", {}, job.activity || "Working"), el("span", { class: "el", "data-since": job.started }));
+  else if (job && job.finished) activity = el("div", { class: "activity", style: "color:var(--faint)" },
+    el("span", {}, `${STATUS[st] || st} at ${hm(job.finished)}`), job.started ? el("span", { class: "el" }, "took " + dur(job.finished - job.started)) : null);
+  return el("article", { class: cls, "data-id": c.id }, el("div", { class: "card-head" }, el("div", { class: "card-title" }, c.title || "Untitled"), chip, tools), activity, body(c.components));
+}
+function todoCard(s) {
+  const input = el("input", { class: "field", id: "addInput", placeholder: "Add a to-do… (+ logs it as done)", autocomplete: "off", maxlength: 500 });
+  input.addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter") return;
+    let text = e.target.value.trim(), kind = "add";
+    if (/^[+✓]/.test(text)) { kind = "did"; text = text.slice(1).trim(); }
+    if (!text) return;
+    e.target.value = "";
+    await api(kind, { text }); toast(kind === "did" ? "Logged as done" : "Added"); lastJson = ""; refresh();
+  });
+  const shown = s.open.slice(0, 5);
+  return el("article", { class: "card size-s sys", "data-id": "sys-todo" },
+    el("div", { class: "card-head" }, el("div", { class: "card-title" }, "To-do"), el("span", { class: "chip" }, `${s.open.length} open · ${s.done_today.length} done`)),
+    input,
+    el("ul", { class: "todo" }, shown.map((t) => el("li", {}, el("button", { class: "check", title: "Done", onclick: async () => { await api("finish", { id: t.id }); lastJson = ""; refresh(); } }), el("span", {}, t.text)))),
+    s.open.length > shown.length ? el("div", { class: "more" }, `+${s.open.length - shown.length} more`) : null);
+}
+function remindersCard(s) {
+  return el("article", { class: "card size-s sys live accent-amber", "data-id": "sys-rem" },
+    el("div", { class: "card-head" }, el("div", { class: "card-title" }, "Reminders")),
+    s.timers.map((t) => el("div", { class: "rem" }, el("span", { class: "t", "data-until": t.due }), el("span", {}, t.text),
+      el("button", { class: "tbtn x", title: "Cancel", onclick: async () => { await api("cancel_timer", { due: t.due }); lastJson = ""; refresh(); } }, "×"))));
+}
+function connectorsCard(s) {
+  const label = { connected: (c) => `${c.tools} tools`, "needs-auth": () => "sign in at claude.ai", failed: () => "failed", pending: () => "connecting…", disabled: () => "off" };
+  return el("article", { class: "card size-s sys", "data-id": "sys-conn" },
+    el("div", { class: "card-head" }, el("div", { class: "card-title" }, "Connected services")),
+    s.connectors.map((c) => el("div", { class: "conn " + c.status, title: c.error || "" }, el("span", { class: "dot" }), el("span", { class: "n" }, c.name),
+      c.status === "failed" ? el("button", { class: "tbtn", onclick: () => api("reconnect", { name: c.id }).then(() => toast("Reconnecting " + c.name)) }, "Reconnect")
+                            : el("span", { class: "st" }, (label[c.status] || (() => c.status))(c)))),
+    el("a", { class: "addconn", href: "https://claude.ai/settings/connectors", target: "_blank" }, "Add Gmail, Calendar, Outlook…"));
+}
+const SUGGESTIONS = ["What's the weather looking like today?", "Anything important in my inbox?", "What's on my calendar tomorrow?",
+  "Find three good places for dinner nearby and compare them", "Plan a 20-minute workout with timers"];
+function welcomeCard(s) {
+  return el("article", { class: "card welcome", "data-id": "sys-welcome" },
+    el("h2", {}, s.voice.service ? "What can I do for you?" : "Jarvis is ready"),
+    el("p", {}, s.voice.service ? `Say “${s.wake}” or type on the right. Bigger jobs run in the background, each with its own card here.`
+                                : "Start the voice service to talk to Jarvis: systemctl --user start jarvis-voice"),
+    s.voice.service ? el("div", { class: "sugs" }, SUGGESTIONS.map((q) => el("button", { onclick: () => send(q) }, q))) : null);
+}
+function renderBoard(s) {
+  const b = s.board, layout = b.layout || "grid", focus = layout === "focus" ? b.focus : null;
+  $("app").dataset.layout = layout;
+  document.querySelectorAll("#layoutSeg button").forEach((x) => x.classList.toggle("on", x.dataset.mode === layout));
+  const running = (c) => (c.job && c.job.status === "running") ? 1 : 0;
+  const cards = b.cards.slice().sort((x, y) => (y.pinned ? 1 : 0) - (x.pinned ? 1 : 0) || running(y) - running(x) || (y.created || 0) - (x.created || 0));
+  const next = [], seen = new Set();
+  for (const c of cards) {
+    const sig = JSON.stringify(c) + (focus === c.id);
+    let entry = cardEls.get(c.id);
+    if (!entry || entry.sig !== sig) {
+      const e = buildCard(c, focus === c.id);
+      if (entry) e.style.animation = "none";          // an update should not replay the entrance
+      entry = { sig, el: e }; cardEls.set(c.id, entry);
+    }
+    seen.add(c.id); next.push(entry.el);
+  }
+  for (const id of [...cardEls.keys()]) if (!seen.has(id)) cardEls.delete(id);
+  if (!cards.length) next.push(welcomeCard(s));
+  if (s.timers.length) next.push(remindersCard(s));
+  if (s.connectors.length) next.push(connectorsCard(s));
+  const add = document.activeElement && document.activeElement.id === "addInput" ? document.activeElement.closest(".card") : null;
+  next.push(add || todoCard(s));                       // never rebuild the to-do card while you type in it
+  const board = $("board");
+  next.forEach((e, i) => { if (board.children[i] !== e) board.insertBefore(e, board.children[i] || null); });
+  while (board.children.length > next.length) board.lastChild.remove();
+  tick();
+}
+
+/* ---------------------------------------------------------------- Jarvis rail */
+function renderPresence(s) {
+  const eye = $("eye"), v = s.voice, vs = v.service;
+  let state = !vs ? "offline" : v.mic_off ? "paused" : "present";
+  eye.dataset.state = state;
+  eye.classList.toggle("speaking", !!v.speaking);
+  eye.classList.toggle("listening", !!vs && vs.state === "listening");
+  eye.classList.toggle("thinking", !!vs && vs.state === "thinking");
+  $("pLabel").textContent = s.assistant;
+  let text = "", off = false, detail = "";
+  if (!vs) { text = "Voice service offline"; off = true; detail = "systemctl --user start jarvis-voice"; }
+  else if (v.mic_off) { text = "Not listening"; off = true; detail = v.mic_until ? "Back at " + hm(v.mic_until) : "Mic is off"; }
+  else if (vs.state === "listening") text = "Listening…";
+  else if (vs.state === "thinking") text = vs.doing && vs.doing !== "listening" ? "Working: " + vs.doing.replace(/_/g, " ") : "Thinking…";
+  else if (v.speaking || vs.state === "speaking") text = "Speaking";
+  else text = `Say “${s.wake}”`;
+  $("pDetail").textContent = detail;
+  $("vLine").textContent = text; $("vLine").classList.toggle("off", off);
+  const n = s.board.cards.filter((c) => c.job && c.job.status === "running").length;
+  $("jobsLine").textContent = n ? `${n} job${n > 1 ? "s" : ""} running in the background` : "";
+}
+let pending = null;
+function renderChat(s) {
+  const chat = $("chat"), atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
+  const msgs = s.conversation.map((e) => {
+    if (e.role === "user") return el("div", { class: "msg user" }, e.via === "voice" ? el("div", { class: "tag" }, "You said") : null, e.text);
+    if (e.job) return el("div", { class: "msg jarvis job" }, el("div", { class: "tag" }, "Background job · " + (e.job_status || "")), rich(e.text));
+    if (e.text == null) return el("div", { class: "msg jarvis err" }, "Couldn't answer: " + (e.error || "unknown error"));
+    return el("div", { class: "msg jarvis" + (e.interrupted ? " err" : "") }, rich(e.text));
+  });
+  if (!msgs.length && !pending) msgs.push(el("div", { class: "empty-chat" }, `Your conversation with ${s.assistant} shows up here.`));
+  chat.replaceChildren(el("div", { class: "spacer" }), ...msgs, ...(pending ? [pending] : []));
+  if (atBottom || pending) chat.scrollTop = chat.scrollHeight;
+}
+function renderMeta(s) {
+  const bits = [];
+  if (s.battery) bits.push((s.battery.discharging ? "Battery " : "Charging ") + s.battery.percent + "%");
+  if (s.profile) bits.push(s.profile.replace("-", " "));
+  bits.push(s.host);
+  $("meta").replaceChildren(...bits.map((b) => el("span", {}, b)));
+  $("links").replaceChildren(...s.links.map((l) => el("a", { href: l.url, target: "_blank" }, l.name || l.url)));
+}
+function renderModes(s) {
+  const m = s.approval_mode, d = s.approval_modes || {};
+  document.querySelectorAll("#modeSeg button").forEach((b) => { b.classList.toggle("on", b.dataset.m === m); b.title = d[b.dataset.m] || ""; });
+  $("modeSeg").parentElement.style.display = m ? "" : "none";
+}
+document.querySelectorAll("#modeSeg button").forEach((b) => b.addEventListener("click", async () => {
+  if (b.dataset.m === "bypass" && S && S.approval_mode !== "bypass" && !confirm("Permissionless: the assistant will do everything without asking, including deleting files and sending email. Switch?")) return;
+  const r = await api("mode", { mode: b.dataset.m });
+  if (r.error) toast(r.error); else toast({ manual: "Manual: I'll ask before anything that changes things", accept_edits: "Accept edits: file edits go ahead, I'll ask for the rest", auto: "Auto: I'll ask only before risky things", bypass: "Permissionless: I won't ask" }[r.mode]);
+  again();
+}));
+function renderActions(s) {
+  const v = s.voice, a = [];
+  if (v.speaking) a.push(el("button", { class: "btn primary", onclick: shush }, "Stop talking"));
+  if (v.service && v.mic_off) a.push(el("button", { class: "btn primary", onclick: () => cmd("wake", "Listening again") }, "Listen again"));
+  else if (v.service) a.push(el("button", { class: "btn", onclick: () => cmd("pause", "Not listening for 30 minutes", { minutes: 30 }) }, "Quiet 30 min"));
+  if (v.available) a.push(el("button", { class: "btn" + (v.muted ? " off" : ""), onclick: toggleVoice }, v.muted ? "Voice off" : "Voice on"));
+  a.push(el("button", { class: "btn", onclick: () => cmd("lock", null) }, "Lock"));
+  a.push(el("button", { class: "btn danger", onclick: endDay }, "End day"));
+  a.push(el("button", { class: "btn", onclick: close }, "Close"));
+  $("actions").replaceChildren(...a);
+}
+
+/* ---------------------------------------------------------------- actions */
+const again = () => { lastJson = ""; refresh(); };
+async function cmd(name, msg, extra = {}) { const r = await api(name, extra); if (r.error) toast(r.error); else if (msg) toast(msg); again(); }
+function close() { api("close", {}); }
+function shush() { api("shush", {}).then(again); }
+function toggleVoice() { if (!S || !S.voice.available) return; const muted = !S.voice.muted; api("mute", { muted }).then(() => { toast(muted ? "Voice off" : "Voice on"); again(); }); }
+function toggleMic() { const off = !S.voice.mic_off; api("mic", { off }).then(() => { toast(off ? "Not listening" : "Listening for “Hey Jarvis”"); again(); }); }
+function setLayout(mode) { api("layout", { mode }).then(again); }
+document.querySelectorAll("#layoutSeg button").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.mode !== "focus") return setLayout(b.dataset.mode);
+  const first = S && S.board.cards.find((c) => c.job && c.job.status === "running") || (S && S.board.cards[0]);
+  if (first) cardAction(first.id, "focus"); else toast("Nothing to focus on yet");
+}));
+async function send(q) {
+  if (!q) return;
+  pending = el("div", { style: "display:contents" }, el("div", { class: "msg user" }, q), el("div", { class: "msg jarvis" }, el("span", { class: "typing" }, el("i"), el("i"), el("i"))));
+  renderChat(S);
+  const r = await api("ask", { text: q });
+  pending = null;
+  if (r.error) toast(r.error);
+  again();
+}
+$("askInput").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !e.target.value.trim()) return;
+  const q = e.target.value.trim(); e.target.value = ""; send(q);
+});
+let countdown = null;
+function endDay() {
+  if (!S) return;
+  let n = 10;
+  const jobs = S.board.cards.filter((c) => c.job && c.job.status === "running").length;
+  $("ovTitle").textContent = "That's the day, " + S.name;
+  $("ovSum").textContent = `Done today: ${S.done_today.length} · open: ${S.open.length}.` + (jobs ? ` ${jobs} background job${jobs > 1 ? "s" : ""} will stop.` : "") +
+    (S.night_mode === "suspend" ? " The screen locks and the laptop sleeps." : " The screen locks.");
+  $("ovNum").textContent = n; $("overlay").classList.add("on"); $("ovCancel").focus();
+  shush();
+  countdown = setInterval(async () => {
+    n -= 1; $("ovNum").textContent = n;
+    if (n > 0) return;
+    clearInterval(countdown); countdown = null;
+    const r = await api("night", {});
+    if (r.error) { toast(r.error); $("overlay").classList.remove("on"); return; }
+    close();
+  }, 1000);
+}
+function cancelEnd() { clearInterval(countdown); countdown = null; $("overlay").classList.remove("on"); }
+$("ovCancel").addEventListener("click", cancelEnd);
+
+/* ---------------------------------------------------------------- approvals */
+// An action waiting for your OK: shown one at a time, oldest first. Answering posts to /api/approval.
+let apShown = null;
+function renderApproval(s) {
+  const box = $("approval"), list = s.approvals || [], r = list[0];
+  if (!r) {
+    if (apShown) { apShown = null; box.classList.remove("show"); setTimeout(() => { if (!apShown) box.classList.remove("on"); }, 250); }
+    return;
+  }
+  if (apShown !== r.id) {
+    apShown = r.id;
+    const answer = async (a) => {
+      box.querySelectorAll("button").forEach((b) => b.disabled = true);
+      const res = await api("approval", { id: r.id, answer: a });
+      if (res.error) toast(res.error); else toast(a === "deny" ? "Denied" : a === "always" ? "Allowed, and won't ask again for this" : "Allowed");
+      again();
+    };
+    box.replaceChildren(
+      el("div", { class: "ap-top" }, "Needs your OK", el("span", { class: "ap-who" }, r.who || "")),
+      el("div", { class: "ap-sum" }, r.summary || "Do something"),
+      r.detail ? el("details", {}, el("summary", {}, "Details"), el("pre", {}, r.detail)) : null,
+      el("div", { class: "ap-row" },
+        el("button", { class: "btn allow", onclick: () => answer("allow") }, "Allow"),
+        el("button", { class: "btn", title: "Allow this and similar actions from now on", onclick: () => answer("always") }, "Always allow"),
+        el("button", { class: "btn deny", onclick: () => answer("deny") }, "Deny"),
+        el("span", { class: "ap-left", id: "apLeft" })));
+    box.classList.add("on");
+    requestAnimationFrame(() => box.classList.add("show"));
+  }
+  const left = Math.max(0, Math.round(r.expires - Date.now() / 1000));
+  const more = list.length > 1 ? `${list.length - 1} more waiting · ` : "";
+  $("apLeft").textContent = `${more}denies itself in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}
+
+/* ---------------------------------------------------------------- state */
+async function refresh() {
+  try {
+    const s = await api("state");
+    s.connectors = s.connectors || []; s.assistant = s.assistant || "Jarvis"; s.wake = s.wake || "Hey Jarvis";   // older backends
+    S = s;
+    renderPresence(s);
+    renderApproval(s);
+    const j = JSON.stringify(s, (k, v) => (k === "beat" || k === "last_seen") ? undefined : v);
+    if (j === lastJson) return;
+    lastJson = j;
+    $("hello").replaceChildren(s.greeting + ", ", el("b", {}, s.name));
+    renderMeta(s); renderBoard(s); renderChat(s); renderActions(s); renderModes(s);
+    $("askInput").disabled = !(s.ask || s.voice.service);
+    $("askInput").placeholder = s.voice.service ? `Ask ${s.assistant} anything, or give it a job…` : s.ask ? `Ask ${s.assistant} anything…` : `Start jarvis-voice to talk to ${s.assistant}`;
+    document.title = s.assistant;
+    $("app").classList.add("ready");
+  } catch (e) {
+    $("pLabel").textContent = "Dashboard offline"; $("eye").dataset.state = "offline";
+  }
+}
+window.refresh = refresh;
+refresh();
+// Poll every 1.5 s while in front; every 6 s in the background (approval prompts still show up quickly enough).
+let refreshTimer = 0;
+function schedRefresh() { clearTimeout(refreshTimer); refreshTimer = setTimeout(async () => { await refresh(); schedRefresh(); }, asleep ? 6000 : 1500); }
+schedRefresh();
+function setAsleep(v) {
+  if (v === asleep) return;
+  asleep = v; document.body.classList.toggle("asleep", v);
+  if (!v) { tick(); refresh(); }
+  schedTick(); schedRefresh();
+}
+window.addEventListener("blur", () => setAsleep(true));
+window.addEventListener("focus", () => setAsleep(false));
+document.addEventListener("visibilitychange", () => { if (document.hidden) setAsleep(true); });
+window.setAsleep = setAsleep;   // the GTK window calls this when it gains or loses focus (WebKit's own focus events are unreliable)
+
+document.addEventListener("keydown", (e) => {
+  const typing = e.target.tagName === "INPUT";
+  if (e.key === "Escape") {
+    if (countdown) return cancelEnd();
+    if (S && S.voice.speaking && !(typing && e.target.value)) return shush();
+    if (typing && e.target.value) { e.target.value = ""; return; }
+    if (typing) { e.target.blur(); return; }
+    if (S && S.board.layout && S.board.layout !== "grid") return setLayout("grid");
+    return close();
+  }
+  if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === "/") { e.preventDefault(); $("askInput").focus(); }
+  else if (e.key === "n") { e.preventDefault(); const a = $("addInput"); if (a) a.focus(); }
+  else if (e.key === "m") { e.preventDefault(); toggleVoice(); }
+  else if (e.key === "f") { e.preventDefault(); setLayout(S && S.board.layout === "ambient" ? "grid" : "ambient"); }
+});
+</script>
+</body>
+</html>

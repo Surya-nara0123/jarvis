@@ -1,0 +1,112 @@
+# ~/.config/jarvis/config.toml
+# After a change: systemctl --user restart jarvis-voice jarvis-orb
+
+[power]
+night_mode = "suspend"    # what "end day" does after locking: "suspend" (sleep) or "screen" (screen off only)
+grace_seconds = 10        # `jarvis done` waits this long before locking, so you can cancel
+# Only if "jarvis screen off" does nothing on your desktop:
+# screen_off = ["your", "command"]
+# screen_on  = ["your", "command"]
+
+[assistant]
+name = "friend"           # what it calls you
+assistant_name = "Bob"    # what you call it
+# When the fullscreen dashboard opens by itself: on your "first" unlock of the day, "every" unlock, or "never".
+# You can always open it with `jarvis ui` or from the app grid.
+show_ui = "first"
+
+# The Ask box on the dashboard. Gets a prompt (your question plus your tasks) on stdin.
+# Use "{prompt}" as an argument instead if your tool wants it on the command line.
+ask_command = ["claude", "-p"]
+# An AI-written briefing. Gets your task summary as JSON on stdin; stdout is shown.
+# It is cached and only rewritten when your tasks change.
+# briefing_command = ["claude", "-p", "This JSON is my task list. Write a calm 2-3 sentence briefing for my day. Plain text."]
+# briefing_command = ["ollama", "run", "MODEL", "Turn this JSON into a 3-line briefing:"]
+
+# Buttons on the dashboard
+links = [
+  { name = "Claude", url = "https://claude.ai" },
+  { name = "GitHub", url = "https://github.com" },
+]
+
+# when = "first": first arrival of the day.  when = "every": each time you come back.
+launch = [
+  # { cmd = ["kitty", "--directory", "/home/you/projects"], when = "first" },
+  # { cmd = ["code"], when = "first" },
+]
+
+[voice]
+enabled = true            # `jarvis mute` / the dashboard's Voice button silence it without editing this
+engine = "kokoro"         # "elevenlabs" (cloud, key in ~/.config/jarvis/elevenlabs_key; falls back to Kokoro), "kokoro" (natural, local) or "piper" (lighter)
+elevenlabs_voice = "JBFqnCBsd6RMkjVDRZzb"   # George (British). Any voice ID from your ElevenLabs voice library
+elevenlabs_model = "eleven_flash_v2_5"      # fastest; "eleven_multilingual_v2" sounds richer but is slower
+kokoro_voice = "bm_george"  # British: bm_george bm_lewis bm_daniel bm_fable bf_emma bf_isabella bf_alice bf_lily
+                            # American: am_michael am_adam am_onyx af_heart af_bella af_nicole af_sarah ...
+greet = true              # say hello when you unlock the laptop
+answers = true            # read Ask answers aloud
+speed = 1.2               # 0.5 to 2.0
+# Another Piper voice (used when engine = "piper", or when the voice service is not running): download a .onnx and its .onnx.json from
+# https://huggingface.co/rhasspy/piper-voices and point at the .onnx
+# model = "~/.local/share/jarvis/voices/en_US-ryan-high.onnx"
+# Any other speech tool: gets the text on stdin and must play it.
+# command = ["spd-say", "--wait", "-e"]
+
+[listen]
+enabled = true            # `jarvis mic off` or the dashboard's Mic button pause it without editing this
+when = "unlocked"         # "unlocked": while your screen is unlocked.  "always": even on the lock screen
+wake_word = "bob"         # say "Hey Bob" or just "Bob". Any name works; pick something you won't say by accident
+wake_engine = "whisper"   # "whisper" (any word, above) or "openwakeword" (pretrained: hey_jarvis, hey_mycroft, alexa)
+wake_model = "base.en"    # the model that listens for the name. "tiny.en" is lighter but misses accents
+# oww_model = "hey_mycroft"   # with wake_engine = "openwakeword"
+wake_threshold = 0.5      # openwakeword only: raise if it wakes by itself, lower if it misses you
+stt_model = "small.en"    # what you say after the name. "base.en" is ~1.5 s faster but worse with accents and names
+follow_up_seconds = 6     # after it answers, how long it keeps listening without the wake word
+end_silence = 0.8         # seconds of quiet that mean you have finished talking
+
+[agent]
+# The brain: Claude with Claude Code's tools (shell, files, web) plus Jarvis's own, on your claude login.
+model = "claude-opus-5-5"
+effort = "medium"         # "low" answers a little faster; "high" thinks harder on big jobs
+permission_mode = "auto"  # used only when [approvals] is off: a safety check approves routine actions and blocks risky ones
+max_turns = 40
+# Background jobs: each runs as its own agent with its own card on the dashboard.
+max_jobs = 3              # how many can run at once
+job_effort = "high"       # jobs are not waiting on a conversation, so they can think harder
+job_max_turns = 120
+
+[approvals]
+# Ask before risky actions (deleting or overwriting files, sudo, installing, services, sending email, changing
+# things in connected services). Routine ones run at once. Answer on the dashboard, above the orb, or by voice
+# ("yes", "no", "always"). "Always allow" rules live in ~/.config/jarvis/approvals.json.
+# false = the old behaviour: [agent] permission_mode decides on its own.
+enabled = true
+timeout_seconds = 120     # no answer by then counts as no
+# Starting mode: "manual" (ask before anything that changes things), "accept_edits" (file edits go ahead),
+# "auto" (only risky things) or "bypass" (never ask). Switch live on the dashboard or with `jarvis mode NAME`.
+mode = "auto"
+
+[connectors]
+# Connectors you add at https://claude.ai/settings/connectors (Gmail, Google Calendar, Microsoft 365 for
+# Outlook, Google Drive, Notion, Slack, ...) are picked up automatically through your claude login.
+# See them with `jarvis connectors` or on the dashboard. To keep one away from the assistant:
+# disabled = ["claude.ai Some Connector"]
+#
+# Your own MCP servers, by URL or by command:
+# [connectors.servers.homeassistant]       # smart home: Settings > Devices & services > Model Context Protocol Server
+# url = "http://homeassistant.local:8123/api/mcp"
+# headers = { Authorization = "Bearer YOUR_LONG_LIVED_TOKEN" }
+#
+# [connectors.servers.github]
+# url = "https://api.githubcopilot.com/mcp/"
+# headers = { Authorization = "Bearer YOUR_GITHUB_TOKEN" }
+#
+# [connectors.servers.something-local]
+# command = "npx"
+# args = ["-y", "some-mcp-server"]
+# env = { API_KEY = "..." }
+
+[orb]
+enabled = true            # the orb in the corner of the screen while the dashboard is closed
+corner = "bottom-right"   # or bottom-left, top-right, top-left
+margin = 28
+idle_opacity = 0.18       # how visible it is while waiting; it lights up fully when it hears its name

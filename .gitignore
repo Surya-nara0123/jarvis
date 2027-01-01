@@ -1,0 +1,15 @@
+# big downloads and environments (install.sh fetches them)
+voice/
+venv/
+voices/
+whisper/
+models/
+# local history and personal data
+backup-*/
+__pycache__/
+*.pyc
+owner.npz
+tasks.json
+*.log
+*.lock
+.*.lock

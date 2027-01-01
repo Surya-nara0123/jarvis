@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orb</title>
+<style>
+:root {
+  --lv: 0;                 /* microphone level, 0..1 */
+  --talk: 0;               /* speaking wobble, 0..1 */
+  --c1: #62e3ff; --c2: #8a7dff; --c3: #ff6fd8; --c4: #4dffb5;
+  color-scheme: dark;
+}
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; cursor: none; user-select: none; }
+body { font: 500 15px/1.5 "Inter", "Cantarell", system-ui, sans-serif; color: #eef4f8; -webkit-font-smoothing: antialiased; }
+.stage { position: absolute; right: calc(14px + var(--m, 28px)); bottom: calc(14px + var(--m, 28px)); left: 14px; top: 14px; display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-end; gap: 14px; }
+
+/* ---------------------------------------------------------------- the bubble */
+.bubble {
+  max-width: 380px; align-self: flex-end; position: relative;
+  background: rgba(10, 14, 20, .78); border: 1px solid rgba(255,255,255,.09); border-radius: 20px 20px 6px 20px;
+  box-shadow: 0 12px 40px rgba(0,0,0,.35), 0 0 0 1px rgba(98,227,255,.06) inset;
+  padding: 12px 16px; opacity: 0; transform: translateY(10px) scale(.98); transform-origin: bottom right;
+  transition: opacity .45s ease, transform .45s ease;
+}
+.bubble.on { opacity: 1; transform: none; }
+.bubble.fast { transition-duration: .25s; }
+.heard { color: rgba(220,232,240,.5); font-size: 13px; font-weight: 400; font-style: italic; margin-bottom: 6px; display: none; }
+.heard.on { display: block; }
+/* A fixed window: once the reply is taller, the earliest lines slide up and fade out. */
+.words { max-height: 228px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end;
+         -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 56px); mask-image: linear-gradient(to bottom, transparent 0, #000 56px); }
+.words.short { -webkit-mask-image: none; mask-image: none; }
+.words .flow { white-space: normal; word-wrap: break-word; }
+.w { opacity: 0; animation: wordin .32s ease forwards; }
+@keyframes wordin { from { opacity: 0; filter: blur(3px); } to { opacity: 1; filter: none; } }
+.bubble.reminder { border-color: rgba(255,191,115,.35); }
+
+/* ---------------------------------------------------------------- approval prompt: the only clickable part */
+.ask {
+  width: 330px; align-self: flex-end; position: relative; cursor: default; display: none;
+  background: rgba(12, 15, 20, .93); border: 1px solid rgba(255,191,115,.4); border-radius: 18px 18px 6px 18px;
+  box-shadow: 0 12px 40px rgba(0,0,0,.45); padding: 12px 14px 12px;
+  opacity: 0; transform: translateY(8px) scale(.98); transform-origin: bottom right; transition: opacity .3s ease, transform .3s ease;
+}
+.ask.on { display: block; }
+.ask.show { opacity: 1; transform: none; }
+.ask .top { display: flex; gap: 8px; align-items: baseline; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; font-weight: 600; color: #ffbf73; }
+.ask .who { margin-left: auto; color: rgba(220,232,240,.5); letter-spacing: .02em; text-transform: none; font-weight: 500; max-width: 60%;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask .sum { font-size: 15px; line-height: 1.35; margin: 5px 0 4px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ask .det { font: 12px/1.4 ui-monospace, "JetBrains Mono", monospace; color: rgba(220,232,240,.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ask .row { display: flex; gap: 6px; margin-top: 10px; align-items: center; }
+.ask button { font: 500 13px/1 inherit; font-family: inherit; color: #eef4f8; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12);
+              border-radius: 10px; padding: 8px 11px; cursor: pointer; transition: background .15s, border-color .15s; }
+.ask button:hover { background: rgba(255,255,255,.12); }
+.ask button.allow { color: #7fe0a9; border-color: rgba(127,224,169,.45); background: rgba(127,224,169,.12); }
+.ask button.allow:hover { background: rgba(127,224,169,.22); }
+.ask button.deny { color: #ff7272; border-color: rgba(255,114,114,.4); }
+.ask button.deny:hover { background: rgba(255,114,114,.14); }
+.ask .more { margin-left: auto; font-size: 11px; color: rgba(220,232,240,.45); }
+.stage.asking .words { max-height: 96px; }
+
+/* ---------------------------------------------------------------- the orb */
+.orbwrap { position: relative; width: 92px; height: 92px; flex: none; opacity: var(--op, .18);
+           transition: opacity .6s ease, transform .5s cubic-bezier(.2,.9,.3,1.3); transform: scale(var(--sc, .82)); }
+.glow { position: absolute; inset: -18px; border-radius: 50%; opacity: 0; transition: opacity .5s;
+        background: radial-gradient(circle, rgba(98,227,255,.45), rgba(138,125,255,.18) 45%, transparent 70%);
+        transform: scale(calc(1 + var(--lv) * .6 + var(--talk) * .25)); }
+.orb { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; background: #0a0f18;
+       box-shadow: 0 0 0 1px rgba(255,255,255,.1) inset, 0 6px 24px rgba(0,0,0,.35);
+       transform: scale(calc(1 + var(--lv) * .22 + var(--talk) * .08)); transition: transform .09s linear;
+       /* WebKit drops border-radius clipping for animated, composited children, so clip hard to a circle */
+       clip-path: circle(50% at 50% 50%); -webkit-mask-image: radial-gradient(circle, #000 70.5%, transparent 71%);
+       isolation: isolate; will-change: transform; }
+.blob { position: absolute; inset: -30%; border-radius: 50%; filter: blur(10px); mix-blend-mode: screen; }
+.b1 { background: conic-gradient(from 0deg, var(--c1), transparent 30%, var(--c2) 55%, transparent 75%, var(--c1)); animation: spin var(--spd, 14s) linear infinite; }
+.b2 { background: conic-gradient(from 120deg, var(--c3), transparent 35%, var(--c4) 60%, transparent 80%, var(--c3)); animation: spin calc(var(--spd, 14s) * 1.4) linear infinite reverse; opacity: .8; }
+.b3 { inset: 18%; background: radial-gradient(circle at 40% 35%, rgba(255,255,255,.9), rgba(255,255,255,0) 60%); filter: blur(6px); mix-blend-mode: normal; opacity: .55; animation: breathe 4s ease-in-out infinite; }
+.gloss { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 32% 24%, rgba(255,255,255,.55), transparent 32%); opacity: .5; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes breathe { 50% { transform: scale(.82); opacity: .35; } }
+
+/* states */
+/* Idle must cost almost nothing: any CSS animation makes WebKit redraw this window 60 times a second.
+   So the swirl stops, and the breathing is a few opacity steps a second from the script below. */
+.orbwrap.idle, .orbwrap.away { --sc: .8; transition: transform .5s cubic-bezier(.2,.9,.3,1.3); opacity: 0; }
+.orbwrap.idle .blob, .orbwrap.away .blob { animation: none; }
+.orbwrap.listening { --op: 1; --sc: 1; --spd: 6s; }
+.orbwrap.listening .glow { opacity: 1; }
+.orbwrap.thinking { --op: .95; --sc: .92; --spd: 1.6s; --c1: #8a7dff; --c3: #62e3ff; }
+.orbwrap.thinking .glow { opacity: .55; }
+.orbwrap.speaking { --op: 1; --sc: .96; --spd: 5s; }
+.orbwrap.speaking .glow { opacity: .8; }
+.orbwrap.muted { filter: grayscale(1); --op: .12; }
+.orbwrap.away { animation: none; opacity: 0; }
+.orbwrap.asking { --op: 1; --sc: .94; --spd: 7s; --c1: #ffbf73; --c3: #62e3ff; }
+.orbwrap.asking .glow { opacity: .6; }
+.orbwrap.reminder { --c1: #ffbf73; --c2: #ff8a5c; --c3: #ffd36f; --c4: #ffbf73; }
+
+/* background jobs: small dots circling the orb */
+.jobs { position: absolute; inset: -9px; transform: rotate(var(--jr, 0deg)); }
+.jobs i { position: absolute; left: 50%; top: 0; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--c1); box-shadow: 0 0 8px var(--c1); transform-origin: 3px 55px; }
+/* one-off ripples: wake, job done, job failed */
+.ripple { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--rc, #62e3ff); animation: ripple 1.2s ease-out forwards; pointer-events: none; }
+@keyframes ripple { from { transform: scale(1); opacity: .9; } to { transform: scale(2.3); opacity: 0; } }
+
+/* wake: a liquid pool swells out of the screen corner and pinches off a droplet that settles into the orb (drawn in JS) */
+/* resting: a solid quarter circle tucked into the corner (same colours as the liquid pool, so hand-offs are seamless) */
+#rest { position: absolute; right: 0; bottom: 0; width: 88px; height: 88px; border-radius: 50%; pointer-events: none;
+        background: radial-gradient(circle, rgb(98,227,255) 0, rgb(110,195,255) 100%);
+        box-shadow: 0 0 18px rgba(98,227,255,.35);
+        transform: translate(50%, 50%) scale(1); transition: transform .35s cubic-bezier(.3,.7,.4,1); }
+body.gone #rest { transform: translate(50%, 50%) scale(0); }
+body.gone .orbwrap { opacity: 0 !important; transition: opacity .25s; }
+#liquid { position: absolute; right: 0; bottom: 0; width: 260px; height: 260px; pointer-events: none; opacity: 0; }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="bubble" id="bubble"><div class="heard" id="heard"></div><div class="words" id="words"><div class="flow" id="flow"></div></div></div>
+  <div class="ask" id="ask"></div>
+  <div class="orbwrap idle" id="orbwrap">
+    <div class="glow"></div>
+    <div class="jobs" id="jobs"></div>
+    <div class="orb"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="gloss"></div></div>
+  </div>
+</div>
+<div id="rest"></div>
+<canvas id="liquid" width="130" height="130"></canvas>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let S = null;                       // latest state from the orb process
+let shownId = -1, shownWords = 0, doneSince = 0, hideAt = 0, lastJobs = -1;
+const LINGER = 2.6;                 // seconds a finished reply stays up
+
+// Called by jarvis_orb.py about ten times a second.
+window.update = function (s) {
+  S = s;
+  setVar("--idle-op", String(s.idle_opacity));
+  if (s.margin != null) setVar("--m", s.margin + "px");
+  for (const e of s.events || []) event(e);
+  renderAsk(s.approval);
+  if (s.jobs !== lastJobs) { lastJobs = s.jobs; const j = $("jobs"); j.replaceChildren(); for (let i = 0; i < Math.min(s.jobs, 6); i++) { const d = document.createElement("i"); d.style.transform = `rotate(${i * 360 / Math.min(s.jobs, 6)}deg)`; j.append(d); } }
+};
+
+// An action waiting for your OK. The window lets clicks through everywhere except this prompt: its rectangle
+// goes to jarvis_orb.py, which sets the window's input shape to just that (and back to nothing when it goes).
+let askId = null, askRect = "";
+function toPython(msg) {
+  try { window.webkit.messageHandlers.orb.postMessage(JSON.stringify(msg)); } catch (e) { /* offscreen test */ }
+}
+function renderAsk(r) {
+  const box = $("ask");
+  $("stage").classList.toggle("asking", !!r);
+  if (!r) {
+    if (askId !== null) { askId = null; box.classList.remove("show", "on"); box.replaceChildren(); }
+  } else if (r.id !== askId) {
+    askId = r.id;
+    const b = (cls, label, answer) => {
+      const e = document.createElement("button"); e.className = cls; e.textContent = label;
+      e.addEventListener("mousedown", (ev) => ev.preventDefault());            // never take keyboard focus
+      e.addEventListener("click", () => { box.querySelectorAll("button").forEach((x) => x.disabled = true); toPython({ answer, id: r.id }); });
+      return e;
+    };
+    const div = (cls, text) => { const e = document.createElement("div"); e.className = cls; e.textContent = text; return e; };
+    const top = div("top", "Needs your OK"); top.append(div("who", r.who || ""));
+    const row = div("row", "");
+    row.append(b("allow", "Allow", "allow"), b("", "Always", "always"), b("deny", "Deny", "deny"));
+    if (r.more) row.append(div("more", "+" + r.more + " more"));
+    box.replaceChildren(top, div("sum", r.summary || "Do something"));
+    const det = (r.detail || "").split("\n")[0];
+    if (det && det !== r.summary) box.append(div("det", det));
+    box.append(row);
+    box.classList.add("on");
+    requestAnimationFrame(() => box.classList.add("show"));
+  }
+  reportAsk();
+}
+function reportAsk() {
+  let rect = null;
+  if (askId !== null) {
+    const b = $("ask").getBoundingClientRect(), pad = 6;
+    rect = [Math.floor(b.left - pad), Math.floor(b.top - pad), Math.ceil(b.width + 2 * pad), Math.ceil(b.height + 2 * pad)];
+  }
+  const key = JSON.stringify(rect);
+  if (key !== askRect) { askRect = key; toPython({ rect }); }
+}
+
+// The wake animation, drawn as metaballs on a small canvas: a pool wells up in the corner, stretches out a
+// droplet whose neck pinches off, and the droplet overshoots, wobbles and settles on the orb.
+let emerging = false;
+const ease = (x) => x < 0 ? 0 : x > 1 ? 1 : x * x * (3 - 2 * x);
+function track(keys, t) {                       // keys: [[t, v...], ...], smooth between neighbours
+  if (t <= keys[0][0]) return keys[0].slice(1);
+  for (let k = 1; k < keys.length; k++) if (t <= keys[k][0]) {
+    const a = keys[k - 1], b = keys[k], e = ease((t - a[0]) / (b[0] - a[0]));
+    return a.slice(1).map((v, i) => v + (b[i + 1] - v) * e);
+  }
+  return keys[keys.length - 1].slice(1);
+}
+const POOL = [[0, 44], [.3, 100], [.42, 92], [.62, 50], [1, 0]];                       // pool radius, css px
+const DROP = [[0, 0, .45, .45], [.3, .08, 1, 1], [.45, .32, 1.35, .82], [.6, .76, 1.25, .86],
+              [.72, 1.06, .86, 1.12], [.84, .98, 1.07, .95], [.93, 1, .98, 1.02], [1, 1, 1, 1]];   // [t, along, stretch, squash]
+let liquidRun = 0, orbFade = null;
+function emerge() { play(false); }
+function retreat() { play(true); }        // the reverse: the orb melts back into the corner and shrinks away
+function unretreat() {                    // called if it is wanted again mid-way
+  liquidRun++; emerging = false;
+  if (orbFade) orbFade.cancel(); orbFade = null;
+  const cv = $("liquid"); cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); cv.style.opacity = 0;
+}
+function appear() { document.body.classList.remove("gone"); }
+function vanish() { document.body.classList.add("gone"); }
+function play(rev) {
+  const run = ++liquidRun;
+  emerging = true;
+  $("rest").style.visibility = "hidden";
+  const cv = $("liquid"), ctx = cv.getContext("2d"), N = cv.width, S = 260 / N;   // canvas pixel = S css px
+  const img = ctx.createImageData(N, N), px = img.data;
+  const w = $("orbwrap"), r = w.getBoundingClientRect();
+  const dx = r.left + r.width / 2 - innerWidth, dy = r.top + r.height / 2 - innerHeight;   // orb centre from the corner
+  const len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+  const dur = 1150, t0 = performance.now();
+  if (orbFade) orbFade.cancel();
+  orbFade = w.animate(rev
+      ? [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(.8)", offset: .28 }, { opacity: 0, transform: "scale(.8)" }]
+      : [{ opacity: 0, transform: "scale(.8)" }, { opacity: 0, transform: "scale(.8)", offset: .72 }, { opacity: 1, transform: "scale(1)" }],
+    { duration: dur, easing: "ease-out", fill: rev ? "forwards" : "none" });
+  function draw(now) {
+    if (run !== liquidRun) return;
+    const prog = Math.min(1, (now - t0) / dur), t = rev ? 1 - prog : prog;
+    const [pr] = track(POOL, t), [f, sx, sy] = track(DROP, t);
+    const dr = 46 * (t < .3 ? .45 + .55 * ease(t / .3) : 1);
+    const ex = dx * f, ey = dy * f;                              // droplet centre, css px from the corner
+    cv.style.opacity = t < .05 ? t / .05 : t > .8 ? Math.max(0, (1 - t) / .2) : 1;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const x = (i + .5 - N) * S, y = (j + .5 - N) * S;          // css px from the corner (negative = up/left)
+      const p2 = x * x + y * y, fp = pr > 0 ? pr * pr / (p2 + 1) : 0;
+      const qx = x - ex, qy = y - ey, a = (qx * ux + qy * uy) / sx, b = (-qx * uy + qy * ux) / sy;
+      const fd = dr * dr / (a * a + b * b + 1);
+      const fld = fp + fd, k = (j * N + i) * 4;
+      const al = Math.max(0, Math.min(1, (fld - .9) / .2));
+      if (al <= 0) { px[k + 3] = 0; continue; }
+      const m = fd / fld, lit = Math.max(0, 1 - Math.sqrt(a * a + b * b) / dr);            // droplet share, droplet centre glow
+      const g = Math.min(1, Math.sqrt(p2) / 140);
+      px[k]     = (98 + (138 - 98) * g) * (1 - m) + (138 + 100 * lit) * m;              // pool: cyan to violet; drop: violet to white core
+      px[k + 1] = (227 + (125 - 227) * g) * (1 - m) + (125 + 120 * lit) * m;
+      px[k + 2] = 255;
+      px[k + 3] = al * 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    if (prog < 1) requestAnimationFrame(draw);
+    else { emerging = false; ctx.clearRect(0, 0, N, N); cv.style.opacity = 0; if (rev) $("rest").style.visibility = "visible"; }
+  }
+  requestAnimationFrame(draw);
+}
+
+function event(e) {
+  if (e === "wake") return;                 // the swell out of the corner is the wake cue
+  const rc = { wake: "#62e3ff", done: "#4dffb5", failed: "#ff7272", reminder: "#ffbf73" }[e] || "#62e3ff";
+  const r = document.createElement("div"); r.className = "ripple"; r.style.setProperty("--rc", rc);
+  $("orbwrap").append(r); setTimeout(() => r.remove(), 1300);
+}
+
+const vars = {};
+function setVar(k, v) { if (vars[k] !== v) { vars[k] = v; document.documentElement.style.setProperty(k, v); } }
+let lastClass = "", wasActive = null;
+function orbState(now) {
+  const w = $("orbwrap"), s = S;
+  let st = "idle";
+  if (!s.mic && !s.speaking && !bubbleActive(now)) st = "away";
+  if (s.state === "listening") st = "listening";
+  else if (s.state === "thinking") st = "thinking";
+  if (s.speaking) st = "speaking";
+  if (s.approval && (st === "idle" || st === "away")) st = "asking";     // waiting for your OK: stay awake
+  const cls = "orbwrap " + st + (s.muted || s.mic_off ? " muted" : "") + (isReminder() ? " reminder" : "");
+  if (cls !== lastClass) { lastClass = cls; w.className = cls; }
+  // Active: the orb. Otherwise: the quarter circle. Switching plays the liquid animation one way or the other.
+  const active = st === "listening" || st === "thinking" || st === "speaking" || st === "asking" || !!s.approval || bubbleActive(now);
+  if (active !== wasActive) {
+    if (wasActive === null) $("rest").style.visibility = active ? "hidden" : "visible";
+    else if (active) emerge(); else retreat();
+    wasActive = active;
+  }
+  setVar("--lv", st === "listening" ? Math.min(1, s.level * 1.4).toFixed(2) : "0");
+  const talk = st === "speaking" ? (0.5 + 0.5 * Math.sin(now * 9.3) * Math.sin(now * 3.1)) * 0.9 : 0;
+  setVar("--talk", talk.toFixed(2));
+  return st;
+}
+const isReminder = () => S && S.live && S.live.segments.length && /^reminder/i.test(S.live.segments[0].text);
+const bubbleActive = (now) => S && S.live && (!S.live.done || now < hideAt || shownWords < totalWords());
+function totalWords() { return S.live.segments.reduce((n, g) => n + g.text.split(/\s+/).filter(Boolean).length, 0); }
+
+// Words appear in step with the voice: each sentence's words spread over its audio length.
+function renderBubble(now) {
+  const live = S.live, b = $("bubble"), flow = $("flow");
+  if (!live || live.id == null) return;
+  if (live.id !== shownId) {                      // a new reply: start a fresh bubble
+    shownId = live.id; shownWords = 0; doneSince = 0; hideAt = 0;
+    flow.replaceChildren(); b.classList.remove("fast");
+  }
+  $("heard").textContent = live.heard ? "“" + live.heard + "”" : "";
+  $("heard").classList.toggle("on", !!live.heard);
+  const words = [];
+  for (const g of live.segments) {
+    const ws = g.text.split(/\s+/).filter(Boolean);
+    const frac = Math.max(0, Math.min(1, (now - g.start) / g.dur));
+    const n = live.cancelled ? ws.length : Math.ceil(ws.length * frac);
+    for (let i = 0; i < ws.length; i++) words.push(i < n ? ws[i] : null);
+  }
+  let visible = words.indexOf(null); if (visible < 0) visible = words.length;
+  for (let i = shownWords; i < visible; i++) {
+    const span = document.createElement("span"); span.className = "w"; span.textContent = words[i] + " ";
+    flow.append(span);
+  }
+  shownWords = Math.max(shownWords, visible);
+  $("words").classList.toggle("short", $("words").scrollHeight <= $("words").clientHeight + 2);
+  b.classList.toggle("reminder", !!isReminder());
+  const all = shownWords >= words.length;
+  if (live.done && all && !doneSince) { doneSince = now; hideAt = now + (live.cancelled ? 0.6 : LINGER); if (live.cancelled) b.classList.add("fast"); }
+  const on = (live.heard || shownWords > 0) && (!live.done || !all || now < hideAt);
+  b.classList.toggle("on", !!on);
+}
+
+// Animate at full rate only while something moves; otherwise step five times a second.
+function frame() {
+  let busy = false;
+  if (S) {
+    const now = Date.now() / 1000;
+    renderBubble(now);
+    const st = orbState(now);
+    busy = st === "listening" || st === "speaking" || st === "thinking" || bubbleActive(now);
+    if (!busy) {
+      const base = S.idle_opacity || .18;                     // slow breathing: 4.5 s per breath
+      setVar("--pulse", (base * (0.78 + 0.22 * Math.cos(now * 2 * Math.PI / 4.5))).toFixed(3));
+    }
+    if (askId !== null) reportAsk();                           // the prompt settles or moves: keep its click area on it
+    if (S.jobs) setVar("--jr", ((now * 60) % 360).toFixed(0) + "deg");   // job dots drift round
+  }
+  if (busy) requestAnimationFrame(frame); else setTimeout(frame, 200);
+}
+frame();
+window.addEventListener("contextmenu", (e) => e.preventDefault());
+</script>
+</body>
+</html>

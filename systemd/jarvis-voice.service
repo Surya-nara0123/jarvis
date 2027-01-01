@@ -1,0 +1,22 @@
+[Unit]
+Description=Jarvis voice (wake word, speech, Claude agent)
+PartOf=graphical-session.target
+After=graphical-session.target pipewire-pulse.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=%h/.local/share/jarvis/voice/bin/python %h/.local/share/jarvis/jarvis_voice.py
+Restart=always
+RestartSec=5
+RestartSteps=8
+RestartMaxDelaySec=300
+# Loading the speech models takes a few seconds; the loop pings systemd several times a second after that.
+TimeoutStartSec=180
+WatchdogSec=90
+Environment=HF_HUB_DISABLE_TELEMETRY=1 PYTHONUNBUFFERED=1
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target
