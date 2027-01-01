@@ -37,7 +37,8 @@ realpath readlink tree find sed sleep true false test [ nproc lscpu lsblk lsusb 
 locale journalctl sensors upower acpi ip ss ping dig nslookup host curl wget mkdir touch cd export nvidia-smi fc-list
 playerctl pactl wpctl amixer brightnessctl notify-send xdg-open md5sum sha1sum sha256sum b2sum man seq base64 ffprobe
 pdfinfo pdftotext mediainfo read printf local return exit break continue bc expr tac nl fold fmt paste comm checkupdates zcat zgrep xdg-mime fastfetch neofetch
-""".split())
+open say afplay pbpaste pbcopy sw_vers system_profiler mdfind mdls vm_stat ioreg sips textutil caffeinate
+""".split())   # the last line is macOS
 
 # Programs that are safe only with these subcommands (the first word that is not a flag).
 SAFE_SUBCOMMANDS = {
@@ -52,8 +53,24 @@ SAFE_SUBCOMMANDS = {
     "flatpak": {"list", "info", "search", "remote-ls"},
     "gio": {"info", "list", "mime", "open"},
     "gsettings": {"get", "list-keys", "list-schemas", "list-recursively", "range", "describe"},
+    # macOS
+    "brew": {"list", "ls", "info", "search", "outdated", "deps", "uses", "leaves", "config", "doctor", "home",
+             "desc", "commands", "tap-info", "cat", "log"},
+    "launchctl": {"list", "print", "print-disabled", "print-cache", "blame", "dumpstate", "managerpid", "manageruid",
+                  "managername", "error", "version", "hostinfo"},
+    "defaults": {"read", "read-type", "domains", "find", "export", "help"},
+    "diskutil": {"list", "info", "activity", "listFilesystems"},
+    "mas": {"list", "search", "info", "outdated", "account", "version"},
+    "port": {"installed", "list", "search", "info", "outdated", "deps", "contents", "version", "echo"},
+    "tmutil": {"listbackups", "latestbackup", "status", "destinationinfo", "machinedirectory", "version"},
+    "security": {"find-certificate", "list-keychains", "default-keychain", "show-keychain-info"},
 }
 PACKAGE_MANAGERS = {"pacman", "yay", "paru"}
+# macOS commands that only read when they get one of these options (anything else changes settings).
+READ_ONLY_FLAGS = {"pmset": ("-g",), "softwareupdate": ("-l", "--list", "--history"),
+                   "xattr": ("-l", "-p"), "networksetup": ("-list", "-get", "-print", "-version", "-help"),
+                   "csrutil": ("status",), "spctl": ("--status", "-a", "--assess"), "nvram": ("-p", "-x"),
+                   "scutil": ("--get", "--dns", "--proxy", "--nwi", "-r")}
 # In front of the real program: skip over them.
 SHELL_WORDS = {"then", "do", "else", "if", "elif", "while", "until", "!", "{"}
 WRAPPERS = {"env", "nohup", "time", "nice", "ionice", "timeout", "stdbuf", "command", "builtin", "exec", "xargs"}
@@ -79,9 +96,14 @@ def abspath(path):
     return os.path.normpath(os.path.join(HOME, os.path.expandvars(os.path.expanduser(str(path).strip("'\"")))))
 
 
+# Scratch space: /tmp, plus macOS's /private/tmp and per-user $TMPDIR (/var/folders/...).
+_tmpdir = os.environ.get("TMPDIR", "").rstrip("/")
+TMP_DIRS = ("/tmp", "/private/tmp") + ((_tmpdir,) if _tmpdir.startswith(("/var/folders/", "/private/var/folders/")) else ())
+
+
 def in_tmp(path):
     p = abspath(path)
-    return p == "/tmp" or p.startswith("/tmp/") or p in ("/dev/null", "/dev/stdout", "/dev/stderr")
+    return any(p == d or p.startswith(d + "/") for d in TMP_DIRS) or p in ("/dev/null", "/dev/stdout", "/dev/stderr")
 
 
 def a_file(path):
@@ -252,7 +274,7 @@ def command_reason(args):
     if prog in ("sudo", "doas", "pkexec", "su"):
         inner = first_word(rest) or "a command"
         return R(f"sudo {os.path.basename(inner)}", f"Run as administrator: {' '.join(rest)[:80]}")
-    if prog in ("rm", "rmdir", "shred", "unlink"):
+    if prog in ("rm", "rmdir", "shred", "unlink", "trash", "srm"):
         paths = [a for a in rest if not a.startswith("-")]
         if paths and all(in_tmp(p) for p in paths):
             return None
@@ -288,6 +310,16 @@ def command_reason(args):
         if op.startswith("-S") or op.startswith("-U") or not rest:
             return R(f"{prog} -S", "Update the system's packages")
         return R(f"{prog} {op[:2]}", f"Run: {line[:80]}")
+    if prog in READ_ONLY_FLAGS:
+        safe = READ_ONLY_FLAGS[prog]
+        reads = lambda a: any(a == f or (f.startswith("-") and a.startswith(f)) for f in safe)
+        if any(reads(a) for a in rest) and all(reads(a) for a in rest if a.startswith("-")):
+            return None                              # pmset -g batt, xattr -l file, csrutil status
+        nice = {"pmset": "Change power settings", "softwareupdate": "Install macOS updates",
+                "xattr": "Change file attributes (xattr)", "networksetup": "Change network settings",
+                "csrutil": "Change System Integrity Protection", "spctl": "Change Gatekeeper settings",
+                "nvram": "Change firmware (NVRAM) settings", "scutil": "Change system configuration"}[prog]
+        return R(f"{prog} change", f"{nice}: {line[:80]}")
     if prog == "find":
         if "-delete" in rest:
             return R("find -delete", f"Delete files found by: {line[:80]}")
@@ -335,6 +367,27 @@ def command_reason(args):
         if prog == "systemctl" and sub:
             unit = next((a for a in args2[args2.index(sub) + 1:] if not a.startswith("-")), "")
             nice = f"{sub.capitalize()} the service {unit}".strip()
+        after = [a for a in args2[args2.index(sub) + 1:] if not a.startswith("-")] if sub in args2 else []
+        if prog in ("brew", "mas", "port") and sub:
+            what = " ".join(after) or "packages"
+            tool_name = {"brew": "Homebrew", "mas": "the App Store", "port": "MacPorts"}[prog]
+            if sub in ("install", "reinstall"):
+                nice = f"Install {what} with {tool_name}"
+            elif sub in ("uninstall", "remove", "rm", "zap", "purge"):
+                nice = f"Uninstall {what} with {tool_name}"
+            elif sub in ("upgrade", "update", "selfupdate"):
+                nice = f"Update {what if after else 'installed packages'} with {tool_name}"
+            elif sub in ("services",):
+                nice = f"Change Homebrew services: {line[:80]}"
+        if prog == "launchctl" and sub:
+            nice = f"Change background services (launchctl {sub}" + (f" {after[-1]}" if after else "") + ")"
+        if prog == "defaults" and sub:
+            domain = after[0] if after else "a domain"
+            nice = f"Change the setting {' '.join(after[:2]) or domain} (defaults {sub})"
+        if prog == "diskutil" and sub:
+            nice = f"Change disks (diskutil {sub}): {line[:80]}"
+        if prog == "tmutil" and sub:
+            nice = f"Change Time Machine (tmutil {sub})"
         if prog in ("pip", "pip3", "npm") and sub in ("install", "i", "uninstall", "remove", "rm", "update"):
             pkgs = " ".join(a for a in args2[args2.index(sub) + 1:] if not a.startswith("-"))
             nice = ("Uninstall " if sub in ("uninstall", "remove", "rm") else "Install ") + (pkgs or "packages") + \
