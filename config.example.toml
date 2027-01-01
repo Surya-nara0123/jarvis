@@ -60,6 +60,8 @@ wake_model = "base.en"    # the model that listens for the name. "tiny.en" is li
 # oww_model = "hey_mycroft"   # with wake_engine = "openwakeword"
 wake_threshold = 0.5      # openwakeword only: raise if it wakes by itself, lower if it misses you
 stt_model = "small.en"    # what you say after the name. "base.en" is ~1.5 s faster but worse with accents and names
+stt_engine = "whisper"    # "whisper" (local) or "elevenlabs" (Scribe, cloud; uses the ElevenLabs key, needs its speech_to_text permission; falls back to Whisper)
+elevenlabs_stt_model = "scribe_v1"
 follow_up_seconds = 6     # after it answers, how long it keeps listening without the wake word
 end_silence = 0.8         # seconds of quiet that mean you have finished talking
 

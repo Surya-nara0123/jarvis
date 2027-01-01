@@ -68,6 +68,7 @@ DEFAULTS = {
     "voice": {"enabled": True, "engine": "kokoro", "kokoro_voice": "bm_george", "model": "", "speed": 1.0,
               "greet": True, "answers": True, "command": []},
     "listen": {"enabled": True, "when": "unlocked", "wake_word": "bob", "wake_engine": "whisper",
+               "stt_engine": "whisper", "elevenlabs_stt_model": "scribe_v1",
                "wake_model": "base.en", "oww_model": "hey_jarvis", "wake_threshold": 0.5, "stt_model": "small.en",
                "follow_up_seconds": 6, "end_silence": 0.8},
     "connectors": {"disabled": [], "servers": {}},

@@ -1073,10 +1073,16 @@ class Voice:
             self.wake = None
         log("wake phrase:", J.wake_phrase(self.cfg))
         self.live = Live()
-        self.stt = WhisperModel(self.L["stt_model"], device="cpu", compute_type="int8",
+        # ElevenLabs Scribe can do the listening (cloud); local Whisper stays as the fallback. With Scribe the fallback
+        # reuses the wake word's model, which saves the memory of a second, bigger Whisper.
+        self.eleven_stt = Speaker._eleven_key() if self.L.get("stt_engine") == "elevenlabs" else None
+        if self.L.get("stt_engine") == "elevenlabs":
+            log("speech to text: ElevenLabs Scribe" if self.eleven_stt else "ElevenLabs key missing, using Whisper")
+        local = self.L["wake_model"] if self.eleven_stt else self.L["stt_model"]
+        self.stt = WhisperModel(local, device="cpu", compute_type="int8",
                                 download_root=str(J.DATA / "whisper"))
         if self.wake is None:
-            same = self.L["wake_model"] == self.L["stt_model"]
+            same = self.L["wake_model"] == local
             self.wake = WhisperWake(self.cfg, VAD, WhisperModel, shared=self.stt if same else None)
         self.mic, self.speaker = Mic(), Speaker(self.cfg, on_start=self.live.segment)
         self.approvals = A.Approvals(self.cfg) if self.cfg["approvals"].get("enabled", True) else None
@@ -1377,7 +1383,43 @@ class Voice:
                     continue
                 return np.concatenate(frames)
 
+    def transcribe_eleven(self, pcm):
+        """ElevenLabs Scribe: 16 kHz int16 audio up as a WAV, text back."""
+        import io, uuid, urllib.request, wave
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE)
+            w.writeframes(np.asarray(pcm, dtype=np.int16).tobytes())
+        b = uuid.uuid4().hex
+        fields = {"model_id": self.L.get("elevenlabs_stt_model", "scribe_v1"), "language_code": "en",
+                  "tag_audio_events": "false"}
+        body = b"".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                        for k, v in fields.items())
+        body += (f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="speech.wav"\r\n'
+                 f"Content-Type: audio/wav\r\n\r\n").encode() + buf.getvalue() + f"\r\n--{b}--\r\n".encode()
+        req = urllib.request.Request("https://api.elevenlabs.io/v1/speech-to-text", data=body, headers={
+            "xi-api-key": self.eleven_stt, "Content-Type": f"multipart/form-data; boundary={b}"})
+        with urllib.request.urlopen(req, timeout=12) as r:
+            d = json.loads(r.read())
+        text = clean_transcript(str(d.get("text") or ""))
+        words = [w for w in d.get("words") or [] if w.get("type") == "word"]
+        sure = bool(text) and (not d.get("words") or bool(words)) and text.lower().strip(" .!?") not in JUNK
+        return text, sure
+
     def transcribe(self, pcm):
+        """(text, sure). ElevenLabs Scribe if set up, else (or if it fails) local Whisper."""
+        if self.eleven_stt:
+            t0 = time.monotonic()
+            try:
+                text, sure = self.transcribe_eleven(pcm)
+                log(f"scribe ({time.monotonic() - t0:.1f}s): {text!r}")
+                return text, sure
+            except Exception as e:
+                msg = getattr(e, "read", lambda: b"")()[:160] if hasattr(e, "read") else str(e)[:160]
+                log("ElevenLabs speech to text failed, using Whisper:", msg)
+        return self.transcribe_whisper(pcm)
+
+    def transcribe_whisper(self, pcm):
         """(text, sure). Whisper invents sentences from noise; its own scores tell us when."""
         segs, _ = self.stt.transcribe(clean_audio(pcm), language="en", beam_size=1, vad_filter=True,
                                       condition_on_previous_text=False)

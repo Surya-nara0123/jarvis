@@ -375,6 +375,8 @@ Everything lives in `~/.config/jarvis/config.toml`. `config.example.toml` has ev
 | `wake_model` | `"base.en"` | `tiny.en` is lighter but misses accents. |
 | `oww_model`, `wake_threshold` | | For openWakeWord. |
 | `stt_model` | `"small.en"` | `base.en` is about 1.5 seconds faster but worse with accents and names. |
+| `stt_engine` | `"whisper"` | `whisper` (local, free) or `elevenlabs` (Scribe, cloud: better with accents, uses ElevenLabs credits at about 330 per minute, and needs the key's speech_to_text permission). It falls back to Whisper if a request fails. |
+| `elevenlabs_stt_model` | `"scribe_v1"` | The Scribe model. |
 | `follow_up_seconds` | `6` | How long it keeps listening after a reply. |
 | `end_silence` | `0.8` | Seconds of quiet that mean you've finished talking. |
 
